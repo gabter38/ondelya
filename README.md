@@ -1,4 +1,4 @@
-# Ondelya
+# Ondelya pour Windows
 
 Une application de musique de bureau pour Windows : recherche, tops, import de playlists par
 lien (YouTube, Spotify, Deezer), paroles, et AutoMix calé sur le rythme.
@@ -16,6 +16,10 @@ Une version sans installation est aussi disponible :
 
 À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
 redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.
+
+## Autres plateformes
+
+- Android : [gabter38/ondelya-android](https://github.com/gabter38/ondelya-android)
 
 ## Compiler
 
