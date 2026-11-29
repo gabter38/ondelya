@@ -127,7 +127,7 @@ powerbar-open = Ouvrir
 powerbar-song = Aller au titre
 
 # search page
-search-placeholder = Rechercher ou coller un lien (YouTube, Spotify, Deezer)
+search-placeholder = ✨ Rechercher ou coller un lien (YouTube, Spotify, Deezer)
 search-browse = Parcourir
 search-submit = Rechercher
 search-open-link = Ouvrir le lien dans Ondelya
