@@ -1,0 +1,40 @@
+# Ondelya
+
+Une application de musique de bureau pour Windows : recherche, tops, import de playlists par
+lien (YouTube, Spotify, Deezer), paroles, et AutoMix calé sur le rythme.
+
+## Télécharger
+
+**[Télécharger Ondelya.exe](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya.exe)** (Windows 10 ou 11, 64 bits)
+
+Place le fichier dans un dossier où tu peux écrire, puis lance-le. L'application n'étant pas
+signée, Windows peut afficher un avertissement au premier lancement.
+
+À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
+redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.
+
+## Compiler
+
+Il faut Rust, les outils C++ de Visual Studio et CMake.
+
+```powershell
+cargo build --release --locked -p sonora
+```
+
+## Publier une version
+
+1. Augmenter `version` dans `Cargo.toml`, puis enregistrer et envoyer les changements.
+2. Lancer `scripts\publier.ps1`.
+
+## Origine et licence
+
+Ondelya est une version modifiée de [Sonora](https://github.com/sonorahq/sonora) (version
+0.51.0), modifiée à partir de novembre 2026 : nouveau nom et logo, tops, import par lien,
+recherche en haut de la fenêtre, AutoMix et mise à jour automatique. Le README d'origine est
+dans [README.sonora.md](README.sonora.md).
+
+Distribuée sous licence [GPL-3.0](COPYING). AutoMix s'appuie sur
+[beat-this-rs](https://github.com/danigb/beat-this-rs) (MIT, modèle dans
+`crates/engine/models`) et [timestretch](https://github.com/robmorgan/timestretch-rs) (MIT).
+
+Ondelya n'est affiliée ni à Spotify, ni à YouTube, ni à Deezer.
