@@ -4,8 +4,6 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
-# Les chemins de la machine de compilation ne partent pas dans l'exécutable.
-$env:RUSTFLAGS = "--remap-path-prefix=$((Get-Location).Path)=ondelya --remap-path-prefix=$env:USERPROFILE=~"
 cargo build --release --locked -p sonora
 if ($LASTEXITCODE -ne 0) { throw 'la compilation a échoué' }
 $out = Join-Path $target 'publication'
