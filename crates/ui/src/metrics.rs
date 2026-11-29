@@ -153,7 +153,8 @@ impl Metrics {
             control: roomy(32., 2.),
             control_small: roomy(26., 1.7),
             field: roomy(36., 2.6),
-            title_bar: roomy(36., 2.4),
+            // Plus haute que le champ de recherche qu'elle porte, qui respire ainsi des deux côtés.
+            title_bar: roomy(56., 3.8),
             player_bar: roomy(76., 5.),
             list_row: roomy(52., 3.2),
             thumb: px(34.),
