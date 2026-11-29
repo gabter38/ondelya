@@ -5,10 +5,14 @@ lien (YouTube, Spotify, Deezer), paroles, et AutoMix calé sur le rythme.
 
 ## Télécharger
 
-**[Télécharger Ondelya.exe](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya.exe)** (Windows 10 ou 11, 64 bits)
+**[Télécharger l'installateur](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya-Setup.exe)** (Windows 10 ou 11, 64 bits)
 
-Place le fichier dans un dossier où tu peux écrire, puis lance-le. L'application n'étant pas
-signée, Windows peut afficher un avertissement au premier lancement.
+Lance `Ondelya-Setup.exe` : l'application s'installe pour ton compte, sans droits
+d'administrateur, avec un raccourci dans le menu Démarrer. Elle n'est pas signée : Windows peut
+afficher un avertissement au premier lancement.
+
+Une version sans installation est aussi disponible :
+[Ondelya.exe](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya.exe).
 
 À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
 redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.

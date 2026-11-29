@@ -8,14 +8,11 @@ use anyhow::{Context as _, Result};
 
 #[cfg(target_os = "windows")]
 const UNINSTALLER: &str = "unins000.exe";
-/// The uninstall entry Inno Setup writes for Sonora's `AppId`, under the user or the machine.
+/// The uninstall entry Inno Setup writes for Ondelya's `AppId`, under the user or the machine.
 #[cfg(target_os = "windows")]
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8D65C17E-79E8-46D7-9A37-42E85E73F738}_is1";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B3F1D6A2-5C47-4E8B-9A1D-2F6C8E4B7A90}_is1";
 #[cfg(target_os = "windows")]
-const INSTALLER: &str = match cfg!(target_arch = "aarch64") {
-    true => "Sonora-Setup-arm64.exe",
-    false => "Sonora-Setup.exe",
-};
+const INSTALLER: &str = "Ondelya-Setup.exe";
 /// Le nom de l'exécutable que porte chaque version publiée.
 #[cfg(target_os = "windows")]
 const PORTABLE: &str = "Ondelya.exe";
