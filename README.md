@@ -17,6 +17,13 @@ Une version sans installation est aussi disponible :
 À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
 redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.
 
+## Écouter sur un autre appareil
+
+Deux copies d'Ondelya qui portent le même code de liaison se voient dans la liste des
+appareils, partout dans le monde. Copie le fichier `%APPDATA%\ondelya\liaison.txt` du premier
+ordinateur sur le second, puis relance Ondelya. Les messages passent par un relais public
+(broker.emqx.io) et sont chiffrés. Ce code donne le contrôle de la lecture : garde-le secret.
+
 ## Autres plateformes
 
 - Android : [gabter38/ondelya-android](https://github.com/gabter38/ondelya-android)

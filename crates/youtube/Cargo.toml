@@ -18,6 +18,8 @@ lyrics.workspace = true
 mdns-sd.workspace = true
 music.workspace = true
 reqwest.workspace = true
+ring.workspace = true
+rumqttc.workspace = true
 rustls = { workspace = true, features = ["tls12"] }
 serde.workspace = true
 serde_json.workspace = true

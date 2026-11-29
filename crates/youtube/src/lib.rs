@@ -8,6 +8,7 @@ mod client;
 mod genres;
 mod googlecast;
 mod import;
+mod link;
 mod links;
 mod lounge;
 mod lyrics;
@@ -169,14 +170,14 @@ impl YouTubeProvider {
         keep_fresh(Arc::downgrade(&api), since);
         let client = YouTubeClient::new(api.clone())
             .owned_by(profile.display_name.clone())
-            .with_remote(cast::start(
+            .with_remote(link::start(cast::start(
                 self.remote_id(),
                 Some(lounge::Account {
                     cookies: self.cookies.clone(),
                     signed_in: cookies.to_owned(),
                     authuser: api.authuser(),
                 }),
-            ));
+            )));
         ProviderSession {
             profile,
             api: Arc::new(client),
@@ -205,7 +206,8 @@ impl YouTubeProvider {
                 avatar: None,
             },
             api: Arc::new(
-                YouTubeClient::new(api.clone()).with_remote(cast::start(self.remote_id(), None)),
+                YouTubeClient::new(api.clone())
+                    .with_remote(link::start(cast::start(self.remote_id(), None))),
             ),
             playback: Arc::new(Factory::new(api)),
             shape: Shape::Saved,
