@@ -6,17 +6,18 @@ use async_trait::async_trait;
 use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
+use music::mine::{self as kept, Entry};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Feed, Genre,
-    GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, RadioSeed, SUGGESTIONS,
-    SavedArtist, Track, UserProfile, escape,
+    GenreDetail, HomeFeed, MediaKind, MusicApi, Playlist, PlaylistDetail, PlaylistMembership,
+    RadioSeed, SUGGESTIONS, SavedArtist, Track, UserProfile, escape,
 };
 use tokio::task::JoinSet;
 use ytmusic::YtMusic;
 use ytmusic::dedup;
 use ytmusic::library::LIKED_SONGS;
 
-use crate::{genres, import, radio, search, subscriptions, tops, wire};
+use crate::{genres, import, mine, radio, search, subscriptions, tops, wire};
 
 const PORTRAIT_LIMIT: usize = 24;
 /// Limits concurrent album reads while building an artist's queue.
@@ -229,6 +230,9 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn saved_tracks(&self) -> Result<Vec<Track>> {
+        if self.account.is_empty() {
+            return Ok(Vec::new());
+        }
         Ok(self
             .api
             .liked_songs_resolved()
@@ -311,7 +315,17 @@ impl MusicApi for YouTubeClient {
     /// Les playlists gardées sur cet ordinateur, puis celles du compte. Un invité n'a pas de
     /// compte : un refus de YouTube lui laisse ses playlists locales.
     async fn playlists(&self) -> Result<Vec<Playlist>> {
-        let mut listed = import::saved();
+        let mut listed: Vec<Playlist> = match kept::all() {
+            Ok(all) => all.iter().map(kept::Kept::listed).collect(),
+            Err(error) => {
+                log::warn!("youtube: {error:#}");
+                Vec::new()
+            }
+        };
+        listed.extend(import::saved());
+        if self.account.is_empty() {
+            return Ok(listed);
+        }
         match self.api.library_playlists().await {
             Ok(playlists) => {
                 for playlist in playlists
@@ -323,27 +337,46 @@ impl MusicApi for YouTubeClient {
                     }
                 }
             }
-            Err(error) if self.account.is_empty() => {
-                log::debug!("youtube: no account library: {error:#}");
-            }
             Err(error) => return Err(error),
         }
         Ok(listed)
     }
 
     async fn create_playlist(&self, name: &str) -> Result<String> {
+        if self.account.is_empty() {
+            return kept::create(name, None, None, Vec::new())?
+                .context("the playlist was not created");
+        }
         self.api.create_playlist(name).await
     }
 
     async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            return kept::edit(playlist_id, |held| {
+                held.playlist.name = name.to_owned();
+                Ok(())
+            });
+        }
         self.api.rename_playlist(playlist_id, name).await
     }
 
     async fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            return kept::change(|all| {
+                all.retain(|held| held.playlist.id != playlist_id);
+                Ok(())
+            });
+        }
         self.api.delete_playlist(playlist_id).await
     }
 
     async fn remove_playlist_from_library(&self, playlist_id: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            return kept::change(|all| {
+                all.retain(|held| held.playlist.id != playlist_id);
+                Ok(())
+            });
+        }
         if import::saved().iter().any(|kept| kept.id == playlist_id) {
             return import::forget(playlist_id);
         }
@@ -352,6 +385,9 @@ impl MusicApi for YouTubeClient {
 
     /// Un lien importé, ou toute playlist ajoutée par un invité, est gardé sur cet ordinateur.
     async fn add_playlist_to_library(&self, playlist_id: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            return Ok(());
+        }
         if !import::is_external(playlist_id) && !self.account.is_empty() {
             return self.api.rate_playlist(playlist_id, true).await;
         }
@@ -375,10 +411,32 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn add_track_to_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            let track = self.track(track_id).await?;
+            return kept::edit(playlist_id, |held| {
+                held.entries.push(Entry {
+                    title: track.name.clone(),
+                    artist: track.artists.clone(),
+                    cover: track.cover.clone(),
+                    track: Some(track),
+                });
+                Ok(())
+            });
+        }
         self.api.add_playlist_track(playlist_id, track_id).await
     }
 
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()> {
+        if kept::is_mine(playlist_id) {
+            return kept::edit(playlist_id, |held| {
+                let before = held.entries.len();
+                held.entries.retain(|entry| {
+                    entry.track.as_ref().and_then(|track| track.id.as_deref()) != Some(track_id)
+                });
+                ensure!(held.entries.len() < before, "track is not in the playlist");
+                Ok(())
+            });
+        }
         let tracks = self.api.playlist(playlist_id).await?.tracks;
         let resolved = self.api.swap_playable(tracks.clone()).await;
         let entries: Vec<(&str, &str)> = tracks
@@ -410,6 +468,9 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn saved_albums(&self) -> Result<Vec<Album>> {
+        if self.account.is_empty() {
+            return Ok(Vec::new());
+        }
         Ok(self
             .api
             .library_albums()
@@ -432,6 +493,9 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn saved_artists(&self) -> Result<Vec<SavedArtist>> {
+        if self.account.is_empty() {
+            return Ok(Vec::new());
+        }
         subscriptions::saved(&self.api).await
     }
 
@@ -479,6 +543,9 @@ impl MusicApi for YouTubeClient {
     }
 
     async fn playlist(&self, playlist_id: &str) -> Result<PlaylistDetail> {
+        if kept::is_mine(playlist_id) {
+            return mine::playlist(&self.api, playlist_id).await;
+        }
         if import::is_external(playlist_id) {
             return import::playlist(&self.api, playlist_id).await;
         }
@@ -507,7 +574,44 @@ impl MusicApi for YouTubeClient {
         Ok(wire::playlist_detail(detail).tracks)
     }
 
+    /// Une playlist gardée ici répond sans rien chercher : la bibliothèque les lit toutes.
+    async fn playlist_memberships(
+        &self,
+        requests: &[(String, usize)],
+    ) -> Vec<Result<PlaylistMembership>> {
+        stream::iter(requests.iter().cloned())
+            .map(|(id, wanted)| async move {
+                let (tracks, covers) = match kept::is_mine(&id) {
+                    true => (
+                        mine::found(&kept::get(&id)?),
+                        self.playlist_covers(&id, wanted).await?,
+                    ),
+                    false => {
+                        let tracks = self.playlist_tracks(&id).await?;
+                        let covers = music::distinct_covers(&tracks, wanted);
+                        (tracks, covers)
+                    }
+                };
+                Ok(PlaylistMembership {
+                    tracks: tracks.into_iter().filter_map(|track| track.id).collect(),
+                    covers,
+                    revision: None,
+                })
+            })
+            .buffered(4)
+            .collect()
+            .await
+    }
+
     async fn playlist_covers(&self, playlist_id: &str, wanted: usize) -> Result<Vec<String>> {
+        if kept::is_mine(playlist_id) {
+            let held = kept::get(playlist_id)?;
+            let urls = held
+                .entries
+                .iter()
+                .filter_map(|entry| entry.cover.as_deref());
+            return Ok(music::distinct_cover_urls(urls, wanted));
+        }
         if import::is_external(playlist_id) {
             let tracks = self.playlist_tracks(playlist_id).await?;
             return Ok(music::distinct_covers(&tracks, wanted));

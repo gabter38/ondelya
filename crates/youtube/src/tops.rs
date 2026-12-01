@@ -63,7 +63,19 @@ pub(crate) struct Wanted {
 
 /// Retrouve chaque titre, dans l'ordre demandé. Un titre introuvable est laissé de côté.
 pub(crate) async fn resolve(api: &YtMusic, wanted: Vec<Wanted>) -> Vec<ytmusic::Track> {
-    let found: Vec<Option<ytmusic::Track>> = stream::iter(wanted)
+    resolve_each(api, wanted)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// La réponse pour chaque titre voulu, à sa place.
+pub(crate) async fn resolve_each(
+    api: &YtMusic,
+    wanted: Vec<Wanted>,
+) -> Vec<Option<ytmusic::Track>> {
+    stream::iter(wanted)
         .map(|wanted| async move {
             let query = format!("{} {}", wanted.title, wanted.artist);
             match search::tracks(api, &query).await {
@@ -76,8 +88,7 @@ pub(crate) async fn resolve(api: &YtMusic, wanted: Vec<Wanted>) -> Vec<ytmusic::
         })
         .buffered(AT_ONCE)
         .collect()
-        .await;
-    found.into_iter().flatten().collect()
+        .await
 }
 
 fn title(id: u64, name: &str) -> String {

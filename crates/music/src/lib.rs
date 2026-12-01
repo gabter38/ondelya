@@ -11,6 +11,7 @@ pub mod crossfade;
 pub mod drm;
 pub mod escape;
 pub mod link;
+pub mod mine;
 mod models;
 pub mod order;
 pub mod potoken;

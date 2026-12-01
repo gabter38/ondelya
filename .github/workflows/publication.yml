@@ -1,0 +1,56 @@
+name: Publication
+
+on:
+  push:
+    branches: [publication]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publication
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version et notes
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if (-not (Test-Path "notes\$version.md")) { throw "notes\$version.md manque" }
+          gh release view "v$version" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "la version $version est déjà publiée" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          exit 0
+      - name: Rust
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Compilation
+        run: cargo build --release --locked -p sonora
+      - name: Installateur
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $out = New-Item -ItemType Directory -Force target\publication
+          Copy-Item target\release\sonora.exe "$out\Ondelya.exe"
+          $env:ONDELYA_VERSION = $env:VERSION
+          $env:ONDELYA_DIST = $out.FullName
+          $env:ONDELYA_EXE = "$out\Ondelya.exe"
+          & $iscc /Qp packaging\windows\ondelya.iss
+          if ($LASTEXITCODE -ne 0) { throw "l'installateur n'a pas pu être compilé" }
+          $sums = 'Ondelya-Setup.exe', 'Ondelya.exe' | ForEach-Object { "$((Get-FileHash "$out\$_" -Algorithm SHA256).Hash.ToLower())  $_`n" }
+          [IO.File]::WriteAllText("$out\SHA256SUMS", -join $sums)
+      - name: Préversion
+        shell: pwsh
+        run: |
+          $out = 'target\publication'
+          gh release create "v$env:VERSION" "$out\Ondelya-Setup.exe" "$out\Ondelya.exe" "$out\SHA256SUMS" --title "Ondelya $env:VERSION" --notes-file "notes\$env:VERSION.md" --target $env:GITHUB_SHA --prerelease

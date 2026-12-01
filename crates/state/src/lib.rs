@@ -16,6 +16,7 @@ mod links;
 mod listening;
 mod logging;
 mod lyrics;
+mod migration;
 mod mosaic;
 mod network;
 mod outputs;

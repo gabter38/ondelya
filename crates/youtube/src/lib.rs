@@ -12,6 +12,7 @@ mod link;
 mod links;
 mod lounge;
 mod lyrics;
+mod mine;
 mod playback;
 mod radio;
 mod search;
@@ -211,8 +212,14 @@ impl YouTubeProvider {
             ),
             playback: Arc::new(Factory::new(api)),
             shape: Shape::Saved,
-            authenticated: false,
+            // Un invité modifie les playlists gardées sur cet ordinateur.
+            authenticated: true,
             capabilities: Capabilities {
+                follow_artists: false,
+                pins: false,
+                playlist_covers: false,
+                playlist_order: false,
+                playlist_visibility: false,
                 playcounts: false,
                 collection_radio: RADIO_SEEDS,
                 qualities: playback::QUALITIES,

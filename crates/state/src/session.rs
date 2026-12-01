@@ -176,6 +176,9 @@ pub struct Session {
     /// while a read is under way or when none was asked for.
     libraries: Option<Result<Libraries, String>>,
     libraries_task: Option<Task<()>>,
+    /// La copie des playlists d'un compte Spotify, faite une fois par connexion.
+    migration: Option<Task<()>>,
+    migrated: bool,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -255,6 +258,8 @@ impl Session {
             attempt: 0,
             libraries: None,
             libraries_task: None,
+            migration: None,
+            migrated: false,
         };
         session.keep_spares();
         session.restore_local(cx);
@@ -306,6 +311,64 @@ impl Session {
         self.state = SessionState::SignedIn(self.local_profile());
         cx.notify();
         cx.emit(SessionEvent::SignedIn);
+        self.migrate_spotify(index, cx);
+    }
+
+    /// Copie les playlists du compte Spotify dans Ondelya puis passe sur YouTube Music, qui
+    /// les lit : Spotify refuse sa musique au lecteur intégré. Un compte que Soloist sait lire
+    /// reste sur Spotify. Rien n'est écrit sur le compte Spotify.
+    fn migrate_spotify(&mut self, index: usize, cx: &mut Context<Self>) {
+        let slug = self.providers[index].slug();
+        if music::credentials::kind(slug) != "spotify"
+            || self.migrated
+            || self.soloist_account().is_some_and(soloist::ready_for)
+        {
+            return;
+        }
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        self.migrated = true;
+        Toasts::show(Outcome::Info, "toast-spotify-importing", cx);
+        let liked = t!("spotify-import-liked").to_string();
+        let request = self.io.spawn(crate::migration::copy(client, liked));
+        self.migration = Some(cx.spawn(async move |this, cx| {
+            let copied = join(request).await;
+            this.update(cx, |this, cx| match copied {
+                Ok(missed) => {
+                    let key = match missed {
+                        0 => "toast-spotify-imported",
+                        _ => "toast-spotify-imported-partly",
+                    };
+                    Toasts::show(Outcome::Info, key, cx);
+                    // Une autre session ouverte entre-temps reste en place.
+                    if this.active == Some(index) && matches!(this.state, SessionState::SignedIn(_))
+                    {
+                        this.open_youtube(cx);
+                    }
+                }
+                Err(error) => {
+                    log::warn!("session: cannot import the spotify playlists: {error:#}");
+                    this.migrated = false;
+                    Toasts::show(Outcome::Failed, "toast-spotify-import-failed", cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn open_youtube(&mut self, cx: &mut Context<Self>) {
+        let Some(provider) = self
+            .providers
+            .iter()
+            .find(|provider| provider.slug() == "youtube")
+        else {
+            return;
+        };
+        match provider.stored() {
+            true => self.switch("youtube", cx),
+            false => self.sign_in("youtube", SignIn::Anonymous, cx),
+        }
     }
 
     /// The profile an offline run is signed in as.
@@ -984,6 +1047,9 @@ impl Session {
         else {
             return;
         };
+        if music::credentials::kind(slug) == "spotify" {
+            self.migrated = false;
+        }
         self.resume = match &self.state {
             SessionState::SignedIn(profile) => self.active.map(|active| (active, profile.clone())),
             _ => None,

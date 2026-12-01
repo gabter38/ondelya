@@ -17,6 +17,13 @@ Une version sans installation est aussi disponible :
 À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
 redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.
 
+## Comptes Spotify
+
+À la connexion, Ondelya copie les playlists et les titres likés du compte, puis les lit avec
+YouTube Music. Les changements faits dans Ondelya ne sont pas renvoyés vers Spotify. Se
+reconnecter à Spotify ajoute les nouvelles playlists sans toucher à celles déjà copiées. Un
+compte Premium configuré avec Soloist reste sur Spotify.
+
 ## Écouter sur un autre appareil
 
 Deux copies d'Ondelya qui portent le même code de liaison se voient dans la liste des
@@ -38,8 +45,12 @@ cargo build --release --locked -p sonora
 
 ## Publier une version
 
-1. Augmenter `version` dans `Cargo.toml`, puis enregistrer et envoyer les changements.
-2. Lancer `scripts\publier.ps1`.
+1. Augmenter `version` dans `Cargo.toml` et dans `Cargo.lock`.
+2. Écrire `notes/<version>.md` : ce que la version corrige et ce qu'elle ajoute.
+3. Envoyer les changements sur la branche `publication`. GitHub compile et publie la version en
+   préversion, que les copies installées ignorent.
+4. Après essai, la passer en version stable : `gh release edit v<version> --prerelease=false --latest`,
+   puis avancer `main`.
 
 ## Origine et licence
 
