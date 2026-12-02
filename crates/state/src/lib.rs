@@ -28,6 +28,7 @@ mod profile;
 mod queue;
 mod remote;
 mod requirements;
+mod reroute;
 mod scan;
 mod scrobble;
 mod search;

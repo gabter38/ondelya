@@ -179,7 +179,7 @@ pub struct Session {
     /// La copie des playlists d'un compte Spotify, faite une fois par connexion.
     migration: Option<Task<()>>,
     migrated: bool,
-    importing: bool,
+    rerouting: Option<Task<()>>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -261,7 +261,7 @@ impl Session {
             libraries_task: None,
             migration: None,
             migrated: false,
-            importing: false,
+            rerouting: None,
         };
         session.keep_spares();
         session.restore_local(cx);
@@ -274,10 +274,9 @@ impl Session {
 
     /// The signed-in account that can use a matching Soloist pairing.
     pub(crate) fn soloist_account(&self) -> Option<&str> {
-        match &self.state {
-            SessionState::SignedIn(profile) if self.offers_soloist() => Some(&profile.id),
-            _ => None,
-        }
+        // Spotify ne joue plus rien lui-même, pas même avec un compte Premium : ses titres passent
+        // par YouTube Music.
+        None
     }
 
     pub fn client(&self) -> Option<Arc<dyn MusicApi>> {
@@ -1329,6 +1328,35 @@ impl Session {
     }
 
     fn signed_in(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
+        let spotify = music::credentials::kind(self.providers[index].slug()) == "spotify";
+        let youtube = self
+            .providers
+            .iter()
+            .find(|provider| provider.slug() == "youtube")
+            .cloned();
+        let Some(youtube) = youtube.filter(|_| spotify) else {
+            return self.signed_in_now(session, index, cx);
+        };
+        // Spotify garde ses playlists, mais l'audio vient de YouTube Music.
+        let io = self.io.clone();
+        let lend = self.io.clone();
+        self.rerouting = Some(cx.spawn(async move |this, cx| {
+            let source = join(lend.spawn(crate::reroute::youtube_session(youtube))).await;
+            this.update(cx, |this, cx| {
+                let session = match source {
+                    Ok(source) => crate::reroute::reroute(session, source, io),
+                    Err(error) => {
+                        log::warn!("session: youtube music is out of reach for spotify: {error:#}");
+                        session
+                    }
+                };
+                this.signed_in_now(session, index, cx);
+            })
+            .ok();
+        }));
+    }
+
+    fn signed_in_now(&mut self, session: ProviderSession, index: usize, cx: &mut Context<Self>) {
         let local = self.local_only;
         self.local_only = false;
         let replaced = self
@@ -1371,20 +1399,12 @@ impl Session {
             return;
         }
         if self.migrated {
-            // Déjà copiée : Spotify ne sert qu'à l'import, la lecture repasse sur YouTube Music.
-            if !self.importing {
-                cx.spawn(async move |this, cx| {
-                    this.update(cx, |this, cx| this.open_youtube(cx)).ok();
-                })
-                .detach();
-            }
             return;
         }
         let Some(client) = self.client.clone() else {
             return;
         };
         self.migrated = true;
-        self.importing = true;
         Toasts::show(Outcome::Info, "toast-spotify-importing", cx);
         let liked = t!("spotify-import-liked").to_string();
         let request = self.io.spawn(crate::migration::copy(client, liked));
@@ -1392,20 +1412,13 @@ impl Session {
             let copied = join(request).await;
             this.update(cx, |this, cx| match copied {
                 Ok(missed) => {
-                    this.importing = false;
                     let key = match missed {
                         0 => "toast-spotify-imported",
                         _ => "toast-spotify-imported-partly",
                     };
                     Toasts::show(Outcome::Info, key, cx);
-                    // Une autre session ouverte entre-temps reste en place.
-                    if this.active == Some(index) && matches!(this.state, SessionState::SignedIn(_))
-                    {
-                        this.open_youtube(cx);
-                    }
                 }
                 Err(error) => {
-                    this.importing = false;
                     log::warn!("session: cannot import the spotify playlists: {error:#}");
                     this.migrated = false;
                     Toasts::show(Outcome::Failed, "toast-spotify-import-failed", cx);
@@ -1415,6 +1428,7 @@ impl Session {
         }));
     }
 
+    #[allow(dead_code)]
     fn open_youtube(&mut self, cx: &mut Context<Self>) {
         let Some(provider) = self
             .providers
