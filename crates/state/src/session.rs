@@ -179,6 +179,7 @@ pub struct Session {
     /// La copie des playlists d'un compte Spotify, faite une fois par connexion.
     migration: Option<Task<()>>,
     migrated: bool,
+    importing: bool,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -260,6 +261,7 @@ impl Session {
             libraries_task: None,
             migration: None,
             migrated: false,
+            importing: false,
         };
         session.keep_spares();
         session.restore_local(cx);
@@ -1365,13 +1367,24 @@ impl Session {
     /// écrit sur le compte Spotify.
     fn migrate_spotify(&mut self, index: usize, cx: &mut Context<Self>) {
         let slug = self.providers[index].slug();
-        if music::credentials::kind(slug) != "spotify" || self.migrated {
+        if music::credentials::kind(slug) != "spotify" {
+            return;
+        }
+        if self.migrated {
+            // Déjà copiée : Spotify ne sert qu'à l'import, la lecture repasse sur YouTube Music.
+            if !self.importing {
+                cx.spawn(async move |this, cx| {
+                    this.update(cx, |this, cx| this.open_youtube(cx)).ok();
+                })
+                .detach();
+            }
             return;
         }
         let Some(client) = self.client.clone() else {
             return;
         };
         self.migrated = true;
+        self.importing = true;
         Toasts::show(Outcome::Info, "toast-spotify-importing", cx);
         let liked = t!("spotify-import-liked").to_string();
         let request = self.io.spawn(crate::migration::copy(client, liked));
@@ -1379,6 +1392,7 @@ impl Session {
             let copied = join(request).await;
             this.update(cx, |this, cx| match copied {
                 Ok(missed) => {
+                    this.importing = false;
                     let key = match missed {
                         0 => "toast-spotify-imported",
                         _ => "toast-spotify-imported-partly",
@@ -1391,6 +1405,7 @@ impl Session {
                     }
                 }
                 Err(error) => {
+                    this.importing = false;
                     log::warn!("session: cannot import the spotify playlists: {error:#}");
                     this.migrated = false;
                     Toasts::show(Outcome::Failed, "toast-spotify-import-failed", cx);
