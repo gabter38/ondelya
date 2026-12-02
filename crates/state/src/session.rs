@@ -1361,14 +1361,11 @@ impl Session {
     }
 
     /// Copie les playlists du compte Spotify dans Ondelya puis passe sur YouTube Music, qui
-    /// les lit : Spotify refuse sa musique au lecteur intégré. Un compte que Soloist sait lire
-    /// reste sur Spotify. Rien n'est écrit sur le compte Spotify.
+    /// les lit : Spotify ne sert qu'à l'import, y compris pour un compte Premium. Rien n'est
+    /// écrit sur le compte Spotify.
     fn migrate_spotify(&mut self, index: usize, cx: &mut Context<Self>) {
         let slug = self.providers[index].slug();
-        if music::credentials::kind(slug) != "spotify"
-            || self.migrated
-            || self.soloist_account().is_some_and(soloist::ready_for)
-        {
+        if music::credentials::kind(slug) != "spotify" || self.migrated {
             return;
         }
         let Some(client) = self.client.clone() else {

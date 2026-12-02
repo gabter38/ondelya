@@ -307,6 +307,44 @@ fn animated_frames<'a>(
 /// when `edge` is zero, keeps its size. An edge flagged `WIDE` keeps the whole image and
 /// scales its width down to the rest of the edge.
 fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
+    let mut frame = artwork_scaled(image, edge);
+    stamp(&mut frame);
+    bgra(&mut frame);
+    frame
+}
+
+/// Le logo gris d'Ondelya, lu une fois.
+fn mark() -> &'static RgbaImage {
+    static MARK: std::sync::OnceLock<RgbaImage> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../../../assets/mark.png"))
+            .map(|mark| mark.into_rgba8())
+            .unwrap_or_else(|_| RgbaImage::new(0, 0))
+    })
+}
+
+/// Pose le logo en haut à droite d'une pochette assez grande pour le porter.
+fn stamp(image: &mut RgbaImage) {
+    let side = image.width().min(image.height());
+    let mark = mark();
+    if side < 100 || mark.width() == 0 {
+        return;
+    }
+    let size = (side / 9).clamp(16, 56);
+    let mut small = imageops::resize(mark, size, size, imageops::FilterType::Triangle);
+    for pixel in small.pixels_mut() {
+        pixel.0[3] = (f32::from(pixel.0[3]) * 0.55) as u8;
+    }
+    let margin = i64::from(size / 3);
+    imageops::overlay(
+        image,
+        &small,
+        i64::from(image.width()) - i64::from(size) - margin,
+        margin,
+    );
+}
+
+fn artwork_scaled(image: DynamicImage, edge: u32) -> RgbaImage {
     let (width, height) = (image.width(), image.height());
     if edge & WIDE != 0 {
         let wide = edge & !WIDE;
@@ -314,9 +352,7 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
             true => image,
             false => image.resize(wide, u32::MAX, imageops::FilterType::Triangle),
         };
-        let mut image = image.into_rgba8();
-        bgra(&mut image);
-        return image;
+        return image.into_rgba8();
     }
     let side = width.min(height);
     let image = match edge == 0 || side <= edge {
@@ -332,9 +368,7 @@ fn artwork_frame(image: DynamicImage, edge: u32) -> RgbaImage {
             }
         }
     };
-    let mut image = image.into_rgba8();
-    bgra(&mut image);
-    image
+    image.into_rgba8()
 }
 
 fn bgra(image: &mut RgbaImage) {
