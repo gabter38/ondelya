@@ -242,12 +242,12 @@ settings-discord-preview = Aperçu du statut Discord
 settings-discord-preview-listening = Écoute { $name }
 settings-discord-preview-music = Musique
 settings-discord-preview-elapsed = { $time } écoulé
-settings-discord-preview-listen-on = Écouter sur { $provider }
+settings-discord-preview-listen-on = Écouter sur Ondelya
 settings-discord-preview-hint = Cliquez sur le nom, le badge ou un bouton pour le modifier
 
 # the Discord status when the track is left out of it
 discord-listening = Écoute de la musique
-get-sonora = Obtenir Ondelya
+get-sonora = Télécharger la dernière version
 settings-fullscreen-controls-autohide-automatic = Automatique
 settings-fullscreen-controls-autohide-always-hidden = Toujours masqués
 settings-fullscreen-controls-autohide-always-shown = Toujours affichés

@@ -25,8 +25,12 @@ const MAX_TEXT_UTF16_UNITS: usize = 128;
 const MAX_IMAGE_UTF16_UNITS: usize = 300;
 /// What the status says when it names the music rather than a service.
 const MUSIC: &str = "Music";
+/// The name the status carries when it names the app, whatever Discord calls the application.
+const APP_NAME: &str = "Ondelya";
 /// Where the Sonora button sends a friend who presses it.
-const SONORA_URL: &str = "https://sonorahq.org";
+const SONORA_URL: &str = "https://github.com/gabter38/ondelya/releases/latest/download/Ondelya-Setup.exe";
+/// The small picture of the status: the logo of the app, whatever the provider.
+const LOGO_URL: &str = "https://gabter38.github.io/ondelya-android/logo.png";
 /// How long an uploaded cover is shown before it is uploaded again. Uguu keeps it for three
 /// hours, so a status that runs longer never points at a picture that has gone.
 const UPLOAD_FRESH: Duration = Duration::from_secs(150 * 60);
@@ -615,23 +619,12 @@ fn activity(shown: &Shown) -> Option<activity::Activity<'_>> {
 fn assets(presence: &Presence) -> Option<activity::Assets<'_>> {
     let image = presence.image.as_deref();
     let text = presence.image_text.as_deref();
-    let badge = presence
-        .source
-        .as_ref()
-        .and_then(|source| source.badge.map(|key| (key, source.name)));
-    if image.is_none() && text.is_none() && badge.is_none() {
-        return None;
-    }
-
-    let mut assets = activity::Assets::new();
+    let mut assets = activity::Assets::new().small_image(LOGO_URL).small_text(APP_NAME);
     if let Some(image) = image {
         assets = assets.large_image(image);
     }
     if let Some(text) = text {
         assets = assets.large_text(text);
-    }
-    if let Some((key, name)) = badge {
-        assets = assets.small_image(key).small_text(name);
     }
     Some(assets)
 }
@@ -646,7 +639,7 @@ fn buttons(
 ) -> Option<Vec<Button>> {
     let mut buttons = Vec::new();
     if settings.discord_provider_button()
-        && let Some((provider, id)) = track
+        && let Some((_provider, id)) = track
         && let shelf = Shelf::of(id)
         && !matches!(shelf, Shelf::Local)
         && let Some(url) = session
@@ -654,13 +647,13 @@ fn buttons(
             .and_then(|client| client.share_url(MediaKind::Track, id))
     {
         buttons.push(Button {
-            label: format!("Listen on {}", provider.name()),
+            label: "Écouter sur Ondelya".to_string(),
             url,
         });
     }
     if settings.discord_sonora_button() {
         buttons.push(Button {
-            label: "Get Sonora".to_string(),
+            label: "Télécharger la dernière version".to_string(),
             url: SONORA_URL.to_string(),
         });
     }
@@ -674,7 +667,7 @@ fn buttons(
 fn listening(name: DiscordName, track: &Track, provider: &str) -> Option<String> {
     let music = || Some(MUSIC.to_owned());
     match name {
-        DiscordName::Sonora => None,
+        DiscordName::Sonora => Some(APP_NAME.to_owned()),
         DiscordName::Provider => Some(provider.to_owned()),
         DiscordName::Music => music(),
         DiscordName::Title => fit_text(&track.name).or_else(music),
