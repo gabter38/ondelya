@@ -28,7 +28,7 @@ jobs:
       - name: Dépendances
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang cmake pkg-config curl file \
+          sudo apt-get install -y --no-install-recommends build-essential clang mold cmake pkg-config curl file \
             libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libvulkan-dev libssl-dev libdbus-1-dev libglib2.0-dev libgtk-3-dev libpulse-dev libxdo-dev libzstd-dev
