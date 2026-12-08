@@ -1,5 +1,6 @@
 mod build;
 mod install;
+mod signature;
 mod staged;
 
 use std::io::Write as _;
@@ -706,7 +707,7 @@ async fn stage(http: &reqwest::Client, release: &Release, channel: Channel) -> R
 }
 
 /// Streams the asset into the update folder while hashing it, and keeps it only when the hash
-/// matches the one the release lists. The file is deleted when the returned path is dropped. How far it has got goes into `progress` in
+/// matches the one the release lists, in a list signed for `version`. The file is deleted when the returned path is dropped. How far it has got goes into `progress` in
 /// [`PROGRESS_STEPS`] whenever the server says how large the asset is.
 async fn download(
     http: &reqwest::Client,
@@ -726,6 +727,18 @@ async fn download(
         .text()
         .await
         .context("cannot read the checksums")?;
+    let signature = http
+        .get(format!("{sums}{}", signature::SUFFIX))
+        .header("User-Agent", AGENT)
+        .send()
+        .await
+        .context("cannot reach the signature")?
+        .error_for_status()
+        .context("the release is not signed")?
+        .bytes()
+        .await
+        .context("cannot read the signature")?;
+    signature::verify(version, &listed, &signature)?;
     let expected = listed
         .lines()
         .filter_map(|line| line.split_once(char::is_whitespace))

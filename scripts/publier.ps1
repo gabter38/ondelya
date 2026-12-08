@@ -1,5 +1,6 @@
 ﻿# Compile la version écrite dans Cargo.toml et la publie sur GitHub, avec sa somme de contrôle.
-# Les copies installées la prennent à leur prochain lancement.
+# Elle sort en préversion : les copies installées ne la prennent qu'une fois signée
+# (scripts/signer.sh <version> --stable).
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
@@ -21,5 +22,5 @@ if ($LASTEXITCODE -ne 0) { throw "l'installateur n'a pas pu être compilé" }
 $files = 'Ondelya-Setup.exe', 'Ondelya.exe' | ForEach-Object { Join-Path $out $_ }
 $sums = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $(Split-Path $_ -Leaf)`n" }
 [IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS'), -join $sums)
-gh release create "v$version" $files (Join-Path $out 'SHA256SUMS') --title "Ondelya $version" --notes-file "notes\$version.md" --target (git rev-parse HEAD)
+gh release create "v$version" $files (Join-Path $out 'SHA256SUMS') --title "Ondelya $version" --notes-file "notes\$version.md" --target (git rev-parse HEAD) --prerelease
 if ($LASTEXITCODE -ne 0) { throw 'la publication a échoué' }

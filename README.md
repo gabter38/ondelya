@@ -1,6 +1,6 @@
-# Ondelya pour Windows
+# Ondelya pour Windows et Linux
 
-Une application de musique de bureau pour Windows : recherche, tops, import de playlists par
+Une application de musique de bureau : recherche, tops, import de playlists par
 lien (YouTube, Spotify, Deezer), paroles, et AutoMix calé sur le rythme.
 
 ## Télécharger
@@ -15,7 +15,15 @@ Une version sans installation est aussi disponible :
 [Ondelya.exe](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya.exe).
 
 À chaque lancement, Ondelya installe automatiquement la dernière version publiée ici puis
-redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version.
+redémarre. Chaque téléchargement est vérifié avec la somme SHA-256 de la version, et la liste des sommes
+doit être signée avec la clé de l'éditeur (à partir de la 1.0.12).
+
+### Linux
+
+[AppImage x86_64](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya-x86_64.AppImage) ·
+[AppImage aarch64](https://github.com/gabter38/ondelya/releases/latest/download/Ondelya-aarch64.AppImage)
+
+Rends le fichier exécutable (`chmod +x`), puis lance-le.
 
 ## Comptes Spotify
 
@@ -49,8 +57,10 @@ cargo build --release --locked -p sonora
 2. Écrire `notes/<version>.md` : ce que la version corrige et ce qu'elle ajoute.
 3. Envoyer les changements sur la branche `publication`. GitHub compile et publie la version en
    préversion, que les copies installées ignorent.
-4. Après essai, la passer en version stable : `gh release edit v<version> --prerelease=false --latest`,
-   puis avancer `main`.
+4. Après essai, la signer et la passer en version stable : `scripts/signer.sh <version> --stable`,
+   puis avancer `main`. Il faut la clé privée (`~/.config/ondelya-signature/cle-privee.pem`) : sans
+   signature, les copies installées refusent la mise à jour. Garde une sauvegarde de cette clé
+   hors de GitHub.
 
 ## Origine et licence
 
