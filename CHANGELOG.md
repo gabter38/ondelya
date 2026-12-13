@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Suggestions at the end of a playlist or queue follow your listening habits, and local files are followed by more of your local library.
+- Music can be imported as files or folders, by button or by drag and drop, into the app's own folder, where each new local playlist has its folder.
 - Albums that span more than one disc show a heading over each disc, and each disc counts its songs from 1.
 
 ### Changed

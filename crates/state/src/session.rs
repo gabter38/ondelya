@@ -200,7 +200,13 @@ impl Session {
                 std::iter::once(provider).chain(siblings)
             })
             .collect();
-        let local_folders = settings.read(cx).local_folders().to_vec();
+        let mut local_folders = settings.read(cx).local_folders().to_vec();
+        let own = music::import::root();
+        if std::fs::create_dir_all(&own).is_ok()
+            && !local_folders.iter().any(|folder| overlaps(folder, &own))
+        {
+            local_folders.push(own);
+        }
         // a further account signed out since leaves its slug behind, and its provider's first
         // account takes over, handing on from there like any account that cannot be opened
         let active = providers

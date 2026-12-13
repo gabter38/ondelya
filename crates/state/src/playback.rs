@@ -7,6 +7,7 @@ use anyhow::Result;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task, WeakEntity};
 use logic::station::{self, unheard};
+use logic::taste::Taste;
 use music::connect::{self, Command, Repeat};
 use music::vault::Vault;
 use music::{
@@ -2347,11 +2348,12 @@ impl Playback {
 
         let queued = self.queue.read(cx).ids();
         self.seeded = Some(id.clone());
+        let taste = taste(cx);
         let title = seed.name.clone();
         let origin = Origin::radio(id.clone()).named(seed.name);
         self.suggest = Some(Io::global(cx).load(
             async move {
-                let (mut tracks, _) = client.track_radio(&id, None).await?;
+                let mut tracks = suggestions(&*client, &id, &taste).await?;
                 unheard(&mut tracks, &queued);
                 tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)
@@ -2471,9 +2473,11 @@ impl Playback {
                 self.fetch = None;
             }
             _ if self.radio && !self.queue.read(cx).has_next() => {
-                let seed = ended
-                    .or_else(|| self.track.clone())
-                    .filter(|seed| seed.id.as_deref().is_some_and(|id| self.stations(id, cx)));
+                let seed = ended.or_else(|| self.track.clone()).filter(|seed| {
+                    seed.id
+                        .as_deref()
+                        .is_some_and(|id| music::is_local_id(id) || self.stations(id, cx))
+                });
                 match seed {
                     Some(seed) => self.extend_radio(&seed, cx),
                     None => self.segue_queue(cx),
@@ -2509,11 +2513,13 @@ impl Playback {
 
         let origin = Origin::radio(id.clone()).named(seed.name.clone());
         let heard = self.queue.read(cx).ids();
+        let taste = taste(cx);
         self.sought = None;
         self.fetch = Some(Io::global(cx).load(
             async move {
-                let (mut tracks, _) = client.track_radio(&id, None).await?;
+                let mut tracks = suggestions(&*client, &id, &taste).await?;
                 unheard(&mut tracks, &heard);
+                tracks.truncate(SIMILAR_LIMIT);
                 anyhow::Ok(tracks)
             },
             move |this, loaded, cx| match loaded {
@@ -4281,6 +4287,66 @@ fn seek_target(at: Duration, total: Duration, forward: bool) -> Duration {
     match forward {
         true => at.saturating_add(SEEK_STEP).min(total),
         false => at.saturating_sub(SEEK_STEP),
+    }
+}
+
+/// What the history says the listener likes.
+fn taste(cx: &App) -> Taste {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64);
+    Taste::learn(Sonora::global(cx).history.read(cx).tracks(), now)
+}
+
+/// What to play after the track `id`: its radio, mixed with the radio of one of the listener's
+/// favorites, two of the first for one of the second, in the order their taste puts them. The
+/// local library has no radio, so a local file is followed by other local files.
+async fn suggestions(client: &dyn MusicApi, id: &str, taste: &Taste) -> Result<Vec<Track>> {
+    if music::is_local_id(id) {
+        let mut tracks = client.all_tracks().await?;
+        tracks.retain(|track| track.id.as_deref() != Some(id));
+        fastrand::shuffle(&mut tracks);
+        tracks.truncate(SIMILAR_LIMIT * 3);
+        return Ok(taste.arrange(tracks));
+    }
+    let favorites: Vec<&String> = taste
+        .favorites()
+        .iter()
+        .filter(|seed| seed.as_str() != id && !music::is_local_id(seed))
+        .collect();
+    let favorite = fastrand::choice(&favorites);
+    let near = client.track_radio(id, None);
+    let liked = async {
+        match favorite {
+            Some(seed) => client
+                .track_radio(seed, None)
+                .await
+                .map(|(tracks, _)| tracks),
+            None => Ok(Vec::new()),
+        }
+    };
+    let (near, liked) = futures::join!(near, liked);
+    let liked = liked.unwrap_or_else(|error| {
+        log::warn!("playback: no radio of a favorite to mix in: {error:#}");
+        Vec::new()
+    });
+    let mut near = near?.0.into_iter();
+    let mut liked = liked.into_iter();
+    let mut seen = std::collections::HashSet::new();
+    let mut mixed = Vec::new();
+    loop {
+        let turn: Vec<Track> = near
+            .by_ref()
+            .take(2)
+            .chain(liked.by_ref().take(1))
+            .collect();
+        if turn.is_empty() {
+            return Ok(taste.arrange(mixed));
+        }
+        mixed.extend(
+            turn.into_iter()
+                .filter(|track| track.id.as_ref().is_none_or(|id| seen.insert(id.clone()))),
+        );
     }
 }
 

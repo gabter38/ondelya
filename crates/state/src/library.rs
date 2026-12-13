@@ -1806,6 +1806,72 @@ impl Library {
             .update(cx, |session, cx| session.add_local_folders(paths, cx));
     }
 
+    /// Copies the music among `paths`, files or folders, into the app's own folder and reads it
+    /// back. It joins the local playlist `playlist` when one is named. Without one, `gather`
+    /// makes a new local playlist called after a single imported folder.
+    pub fn import_music(
+        &mut self,
+        paths: Vec<PathBuf>,
+        playlist: Option<String>,
+        gather: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let playlist = playlist.filter(|id| music::is_local_id(id));
+        let held = playlist
+            .as_deref()
+            .and_then(|id| self.playlist(id))
+            .map(|playlist| playlist.name.clone());
+        let named = match (&held, paths.as_slice()) {
+            (None, [folder]) if gather && folder.is_dir() => folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let io = Io::global(cx);
+        cx.spawn(async move |this, cx| {
+            let name = held.or_else(|| named.clone());
+            let copied = io
+                .spawn(async move {
+                    tokio::task::spawn_blocking(move || {
+                        music::import::copy(&paths, name.as_deref())
+                    })
+                    .await?
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let files = match copied {
+                    Ok(Ok(files)) if !files.is_empty() => files,
+                    Ok(Ok(_)) => return Toasts::show(Outcome::Info, "toast-import-nothing", cx),
+                    Ok(Err(error)) => {
+                        log::warn!("library: cannot import music: {error:#}");
+                        return Toasts::show(Outcome::Failed, "toast-import-failed", cx);
+                    }
+                    Err(error) => {
+                        log::warn!("library: the import task failed: {error:#}");
+                        return Toasts::show(Outcome::Failed, "toast-import-failed", cx);
+                    }
+                };
+                let ids: Vec<String> = files
+                    .iter()
+                    .map(|file| format!("{}{}", music::LOCAL_TRACK_PREFIX, file.display()))
+                    .collect();
+                this.rescan_local(false, cx);
+                match (playlist, named) {
+                    (Some(id), _) => this.add_tracks_to_playlist(id, Addition::Tracks(ids), cx),
+                    (None, Some(name)) => {
+                        this.create_playlist(name, Addition::Tracks(ids), Shelf::Local, cx)
+                    }
+                    (None, None) => Toasts::show(Outcome::Done, "toast-import-done", cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn remove_local_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.session
             .update(cx, |session, cx| session.remove_local_folder(&path, cx));

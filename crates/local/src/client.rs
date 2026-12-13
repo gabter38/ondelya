@@ -438,7 +438,12 @@ impl MusicApi for LocalClient {
     }
 
     async fn create_playlist(&self, name: &str) -> Result<String> {
-        self.store.create(name)
+        let id = self.store.create(name)?;
+        let folder = music::import::folder(Some(name));
+        if let Err(error) = std::fs::create_dir_all(&folder) {
+            log::warn!("local: cannot create {}: {error}", folder.display());
+        }
+        Ok(id)
     }
 
     async fn rename_playlist(&self, playlist_id: &str, name: &str) -> Result<()> {

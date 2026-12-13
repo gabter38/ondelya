@@ -1,8 +1,8 @@
 use gpui::accesskit::{Role, Toggled};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Hsla, Pixels, Point, Render, ScrollHandle,
-    SharedString, WeakEntity, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Hsla, Pixels, Point, Render,
+    ScrollHandle, SharedString, WeakEntity, Window, div, px,
 };
 
 use std::rc::Rc;
@@ -962,9 +962,23 @@ impl Render for DetailView {
         });
         let rails = self.recommended(window, &notify, cx);
 
+        let droppable = self.local_playlist(cx);
+
         div()
             .relative()
             .size_full()
+            .when_some(droppable, |this, playlist| {
+                this.on_drop(move |dropped: &ExternalPaths, _, cx| {
+                    let paths = dropped.paths().to_vec();
+                    let playlist = playlist.clone();
+                    Sonora::global(cx)
+                        .library
+                        .clone()
+                        .update(cx, |library, cx| {
+                            library.import_music(paths, Some(playlist), false, cx)
+                        });
+                })
+            })
             .child(
                 Scroller::new("detail-page", &self.scrollbar)
                     .hold()
@@ -985,6 +999,13 @@ impl Render for DetailView {
 }
 
 impl DetailView {
+    /// The id of the local playlist this page shows, which is what music can be imported into.
+    fn local_playlist(&self, cx: &App) -> Option<String> {
+        let id = self.detail.read(cx).id()?;
+        let listed = Sonora::global(cx).library.read(cx).playlist(id).is_some();
+        (music::is_local_id(id) && listed).then(|| id.to_owned())
+    }
+
     /// The page an album or a playlist shows instead of its header and its table when it cannot
     /// be read: the No connection state as soon as the network is gone, whatever rows this page
     /// happens to hold, and the failure of its own load otherwise. A downloaded album or
@@ -1058,7 +1079,14 @@ impl Tooled for DetailView {
         let sifted = self.me.clone();
         let sorted = self.me.clone();
 
-        vec![
+        let mut tools: Vec<AnyElement> = self
+            .local_playlist(cx)
+            .map(|playlist| crate::shared::local::import_buttons(Some(playlist)))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|button| button.small().ghost().into_any_element())
+            .collect();
+        tools.extend([
             tools::filters(
                 &self.popovers,
                 &self.sliders,
@@ -1076,6 +1104,7 @@ impl Tooled for DetailView {
                 },
                 cx,
             ),
-        ]
+        ]);
+        tools
     }
 }

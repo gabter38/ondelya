@@ -60,6 +60,54 @@ fn prompt_folder(offline: Option<fn(&mut App)>, cx: &mut App) {
     .detach();
 }
 
+/// Asks for music files, or whole folders when `folders`, and imports them into the app. They
+/// join the local playlist `playlist` when one is named.
+pub(crate) fn import_music(folders: bool, playlist: Option<String>, cx: &mut App) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: !folders,
+        directories: folders,
+        multiple: true,
+        prompt: None,
+    });
+    let library = Sonora::global(cx).library.clone();
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = receiver.await else {
+            return;
+        };
+        library.update(cx, |library, cx| {
+            library.import_music(paths, playlist, folders, cx)
+        });
+    })
+    .detach();
+}
+
+/// The buttons that bring music in: files, a folder to copy, and a folder to read in place.
+pub(crate) fn import_buttons(playlist: Option<String>) -> Vec<Button> {
+    let files = playlist.clone();
+    let mut buttons = vec![
+        Button::new("import-music")
+            .icon("icons/file-music.svg")
+            .tooltip("menu-import-music")
+            .on_click(move |_, _, cx| import_music(false, files.clone(), cx)),
+    ];
+    let folder = playlist.clone();
+    buttons.push(
+        Button::new("import-folder")
+            .icon("icons/folder-plus.svg")
+            .tooltip("menu-import-folder")
+            .on_click(move |_, _, cx| import_music(true, folder.clone(), cx)),
+    );
+    if playlist.is_none() {
+        buttons.push(
+            Button::new("read-folder")
+                .icon("icons/folder-open.svg")
+                .tooltip("menu-read-folder")
+                .on_click(|_, _, cx| choose_folder(cx)),
+        );
+    }
+    buttons
+}
+
 /// Asks for an M3U or M3U8 file and reads it into a new local playlist.
 pub(crate) fn import_playlist(cx: &mut App) {
     let receiver = cx.prompt_for_paths(PathPromptOptions {

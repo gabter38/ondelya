@@ -247,3 +247,6 @@ toast-spotify-imported = Spotify playlists imported. Changes made here stay in O
 toast-spotify-imported-partly = Spotify playlists imported, but some could not be read
 toast-spotify-import-failed = The Spotify playlists could not be imported
 spotify-import-liked = Liked Songs (Spotify)
+toast-import-nothing = No music found to import
+toast-import-failed = The music could not be imported
+toast-import-done = Music imported

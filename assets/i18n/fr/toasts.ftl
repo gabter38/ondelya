@@ -247,3 +247,6 @@ toast-spotify-imported = Playlists Spotify importées. Vos modifications restent
 toast-spotify-imported-partly = Playlists Spotify importées, mais certaines n'ont pas pu être lues
 toast-spotify-import-failed = Les playlists Spotify n'ont pas pu être importées
 spotify-import-liked = Titres likés (Spotify)
+toast-import-nothing = Aucune musique à importer
+toast-import-failed = Impossible d'importer la musique
+toast-import-done = Musique importée

@@ -10,6 +10,7 @@ pub mod credentials;
 pub mod crossfade;
 pub mod drm;
 pub mod escape;
+pub mod import;
 pub mod link;
 pub mod mine;
 mod models;

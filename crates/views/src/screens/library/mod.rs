@@ -14,8 +14,8 @@ use crate::shared::playlist_editor::{Edit, PlaylistEditor};
 use gpui::accesskit::Role;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton, Pixels, Point, Render,
-    ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
+    AnyElement, App, Context, ElementId, Entity, ExternalPaths, FontWeight, MouseButton, Pixels,
+    Point, Render, ScrollHandle, SharedString, WeakEntity, Window, div, point, px, relative,
 };
 use i18n::t;
 use music::{Arrival, Shape, Track};
@@ -1354,6 +1354,16 @@ impl Render for LibraryView {
                     cx.notify();
                 });
             })
+            .on_drop(move |dropped: &ExternalPaths, _, cx| {
+                let paths = dropped.paths().to_vec();
+                let gather = section == Section::Playlists;
+                state::Sonora::global(cx)
+                    .library
+                    .clone()
+                    .update(cx, |library, cx| {
+                        library.import_music(paths, None, gather, cx)
+                    });
+            })
             .child(content)
             .when_some(context_menu, |this, menu| this.child(menu))
     }
@@ -1432,6 +1442,13 @@ impl Tooled for LibraryView {
 
         let mut tools = Vec::new();
         tools.extend(create);
+        if matches!(self.section, Section::Songs | Section::Playlists) {
+            tools.extend(
+                local::import_buttons(None)
+                    .into_iter()
+                    .map(|button| button.small().ghost().into_any_element()),
+            );
+        }
         let switchable = !self.section.listing();
         tools.extend(switchable.then(|| {
             tools::views(&self.popovers, self.mode(), move |mode, cx| {
