@@ -25,6 +25,15 @@ doit être signée avec la clé de l'éditeur (à partir de la 1.0.12).
 
 Rends le fichier exécutable (`chmod +x`), puis lance-le.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). *Application pending: current releases are not
+signed yet.*
+
+- Committer, reviewer and release approver: [gabter38](https://github.com/gabter38)
+- Privacy policy: [docs/ONDELYA-PRIVACY.md](docs/ONDELYA-PRIVACY.md)
+
 ## Comptes Spotify
 
 À la connexion, Ondelya copie les playlists et les titres likés du compte, puis les lit avec
