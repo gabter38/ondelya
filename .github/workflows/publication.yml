@@ -115,4 +115,4 @@ jobs:
         shell: pwsh
         run: |
           $out = 'target\publication'
-          gh release create "v$env:VERSION" "$out\Ondelya-Setup.exe" "$out\Ondelya.exe" "$out\Ondelya-x86_64.AppImage" "$out\Ondelya-aarch64.AppImage" "$out\SHA256SUMS" --title "Ondelya $env:VERSION" --notes-file "notes\$env:VERSION.md" --target $env:GITHUB_SHA --prerelease
+          gh release create "v$env:VERSION" "$out\Ondelya-Setup.exe" "$out\Ondelya.exe" "$out\Ondelya-x86_64.AppImage" "$out\Ondelya-aarch64.AppImage" "$out\SHA256SUMS" --title "Ondelya $env:VERSION (Bêta)" --notes-file "notes\$env:VERSION.md" --target $env:GITHUB_SHA --prerelease

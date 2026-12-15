@@ -86,6 +86,8 @@ impl SettingsView {
             ),
             None => state::version().into(),
         };
+        // Ondelya is still in beta, which the version says wherever it is shown here.
+        let version: SharedString = t!("settings-version-beta", version = version.as_ref());
         let updates = self.updates.read(cx);
         let checking = updates.checking();
         let status = match (updates.state(), checking) {

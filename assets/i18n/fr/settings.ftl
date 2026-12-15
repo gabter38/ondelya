@@ -514,6 +514,7 @@ settings-version-detail = La version de Ondelya que vous utilisez
 
 # A nightly's version followed by the shortened hash of the commit it was built from.
 settings-version-commit = { $version } ({ $commit })
+settings-version-beta = { $version } · bêta, des bugs peuvent arriver
 settings-license = Licence
 settings-license-detail = GNU General Public License version 3 ou ultérieure
 settings-source = Code source
