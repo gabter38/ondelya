@@ -183,10 +183,14 @@ pub fn artist_profile(source: &ytmusic::Artist) -> ArtistProfile {
 
 pub fn profile(source: ytmusic::Profile) -> UserProfile {
     UserProfile {
+        // Google sometimes leaves the scheme off the account photo, which nothing can load.
         avatar: source
             .thumbnails
             .last()
-            .map(|thumbnail| thumbnail.url.clone()),
+            .map(|thumbnail| match thumbnail.url.starts_with("//") {
+                true => format!("https:{}", thumbnail.url),
+                false => thumbnail.url.clone(),
+            }),
         id: source.email.unwrap_or_else(|| source.name.clone()),
         display_name: source.name,
     }

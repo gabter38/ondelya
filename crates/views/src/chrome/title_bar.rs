@@ -19,7 +19,7 @@ use crate::screens::search::SearchView;
 use i18n::t;
 use input::Refresh;
 use router::{Destination, Navigation, Screen, SettingsPage, navigate, open_settings};
-use state::{AppSettings, ProviderInfo, Session, Sonora};
+use state::{AppSettings, ProviderInfo, Session, SessionState, Sonora};
 
 const SYSTEM_ZOOMS: bool = cfg!(target_os = "windows");
 /// The rule between the current screen's controls and the account and sidebar segment.
@@ -275,6 +275,13 @@ impl TitleBar {
     fn account(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Sonora::global(cx).session.clone();
         let local_only = session.read(cx).local_only();
+        // the signed-in account's own picture stands in for the user icon once there is one
+        let photo = match session.read(cx).state() {
+            SessionState::SignedIn(profile) if !local_only => {
+                profile.avatar.clone().filter(|url| !url.is_empty())
+            }
+            _ => None,
+        };
         let infos: Vec<ProviderInfo> = session.read(cx).providers().collect();
         let guest = infos.iter().find(|info| info.guest);
         let mut groups: Vec<Vec<&ProviderInfo>> = Vec::new();
@@ -378,7 +385,15 @@ impl TitleBar {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                Picker::icon("account", &self.popovers, "icons/circle-user-round.svg")
+                match photo {
+                    Some(url) => Picker::photo(
+                        "account",
+                        &self.popovers,
+                        url,
+                        "icons/circle-user-round.svg",
+                    ),
+                    None => Picker::icon("account", &self.popovers, "icons/circle-user-round.svg"),
+                }
                     .tooltip("tool-account")
                     .width(Picker::REGULAR)
                     .items(services)

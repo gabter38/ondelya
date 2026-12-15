@@ -1,16 +1,22 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Hsla, Pixels, SharedString, StyleRefinement, Window, px};
 
+use crate::artwork::Artwork;
 use crate::button::Button;
 use crate::menu::{Menu, MenuItem, TRIGGER_GAP};
 use crate::popover::{Open, Popover, Popovers};
 use crate::scrollbar::Scrollbar;
 use crate::theme::ActiveTheme as _;
 
+/// How large an account photo draws on an icon trigger, a little over the icon it stands for.
+const PHOTO: Pixels = px(22.);
+
 enum Face {
     Label(SharedString),
     Plain(SharedString),
     Icon(&'static str),
+    /// A round photo, as the account's picture, with the icon to show while it loads or fails.
+    Photo(SharedString, &'static str),
 }
 
 #[derive(IntoElement)]
@@ -80,6 +86,20 @@ impl Picker {
     pub fn icon(key: &'static str, group: &Popovers, icon: &'static str) -> Self {
         Self {
             face: Face::Icon(icon),
+            ..Self::new(key, group, "")
+        }
+    }
+
+    /// An icon trigger that shows the round photo at `url` in place of `icon`, as the account
+    /// button shows the signed-in account's picture. `icon` stays the fallback for the photo.
+    pub fn photo(
+        key: &'static str,
+        group: &Popovers,
+        url: impl Into<SharedString>,
+        icon: &'static str,
+    ) -> Self {
+        Self {
+            face: Face::Photo(url.into(), icon),
             ..Self::new(key, group, "")
         }
     }
@@ -254,6 +274,15 @@ impl RenderOnce for Picker {
                 .outline(),
             Face::Icon(icon) => Button::new(SharedString::from(format!("{key}-picker")))
                 .icon(icon)
+                .ghost(),
+            Face::Photo(url, icon) => Button::new(SharedString::from(format!("{key}-picker")))
+                .leading(
+                    Artwork::new(Some(url))
+                        .circle()
+                        .flex_none()
+                        .size(PHOTO)
+                        .fallback(icon),
+                )
                 .ghost(),
         };
         let button = button

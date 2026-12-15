@@ -515,8 +515,10 @@ struct Values {
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
-    /// Whether the Windows taskbar button fills with the track's progress while it plays. Off
-    /// clears the fill, so the button shows only its icon.
+    /// Whether the Windows taskbar button fills with the track's progress while it plays. Off by
+    /// default, so the button shows only its icon; stored under a new key so the old default
+    /// (on) saved in settings.json no longer turns it back on.
+    #[serde(rename = "taskbar_fill")]
     taskbar_progress: bool,
     language: String,
     #[serde(default = "system_font")]
@@ -866,7 +868,7 @@ impl Default for Values {
             tray_icon: true,
             stay_awake: true,
             now_playing_on_file_open: true,
-            taskbar_progress: true,
+            taskbar_progress: false,
             language: i18n::AUTO.to_owned(),
             font: system_font(),
             startup: DEFAULT_STARTUP.to_owned(),
@@ -3608,13 +3610,13 @@ mod tests {
     use ui::PinKind;
 
     #[test]
-    fn taskbar_progress_defaults_on_and_loads_off_from_settings_json_after_a_restart() {
+    fn taskbar_progress_defaults_off_and_ignores_the_old_saved_key() {
         let values: Values = serde_json::from_str("{}").unwrap();
-        assert!(values.taskbar_progress);
+        assert!(!values.taskbar_progress);
 
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("settings.json");
-        fs::write(&path, r#"{"taskbar_progress": false}"#).unwrap();
+        fs::write(&path, r#"{"taskbar_progress": true}"#).unwrap();
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
         let settings = AppSettings::load_from(path, store);
         assert!(!settings.taskbar_progress());
