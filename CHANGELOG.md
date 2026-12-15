@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Sign in to YouTube Music, Deezer and Apple Music on their own page, with no cookies to paste
+- Signing in to Spotify no longer wipes the saved YouTube Music account
+
 ### Added
 
 - Suggestions at the end of a playlist or queue follow your listening habits, and local files are followed by more of your local library.

@@ -1134,14 +1134,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         let methods = offered(options, guest);
-        let buttons: usize = methods
-            .iter()
-            .map(|method| method_count(method, web_sign_in))
-            .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
-            [SignIn::Secret] if buttons == 1 => self.start_manual(slug, provider, cx),
-            [method] if buttons == 1 => {
+            [SignIn::Secret] if !web_sign_in => self.start_manual(slug, provider, cx),
+            [method] => {
                 let method = method.clone();
                 self.session
                     .update(cx, |session, cx| session.sign_in(slug, method, cx));
@@ -1348,8 +1344,9 @@ impl SettingsView {
             .on_cancel(cx.listener(|this, _, _, cx| this.abandon(cx)))
     }
 
-    /// The buttons that start one sign-in method. A cookie sign-in yields the browser window
-    /// only where a backend can draw one, and always the manual paste beside it.
+    /// The buttons that start one sign-in method. A cookie sign-in opens the provider's own
+    /// sign-in page in a browser window; the manual paste is offered only where no window can
+    /// be drawn, since it is then the one way in.
     pub(super) fn method_buttons(
         &self,
         slug: &'static str,
@@ -1367,7 +1364,7 @@ impl SettingsView {
                     .into_any_element(),
             );
         }
-        if manual {
+        if manual && !web_sign_in {
             buttons.push(
                 Button::new(SharedString::from(format!("connect-{slug}-cookies-manual")))
                     .label(t!("login-connect-cookies"))
@@ -1729,13 +1726,6 @@ impl RenderOnce for ProviderCard {
                 )
             })
     }
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-pub(super) fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
 }
 
 /// A provider's sign-in error in one line, for the fixed-height card. The full notice does

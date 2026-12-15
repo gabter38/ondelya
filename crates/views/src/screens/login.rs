@@ -203,14 +203,10 @@ impl LoginView {
             return;
         };
         let methods = offered_methods(info.options);
-        let buttons: usize = methods
-            .iter()
-            .map(|method| method_count(method, info.web_sign_in))
-            .sum();
         match methods.as_slice() {
             [SignIn::Credentials { .. }] => self.open_credentials(slug, cx),
-            [SignIn::Secret] if buttons == 1 => self.start_manual(slug, info.name, cx),
-            [method] if buttons == 1 => self.start(slug, method.clone(), cx),
+            [SignIn::Secret] if !info.web_sign_in => self.start_manual(slug, info.name, cx),
+            [method] => self.start(slug, method.clone(), cx),
             [] => {}
             _ => {
                 self.acted(cx);
@@ -485,8 +481,9 @@ impl LoginView {
         }))
     }
 
-    /// The buttons that start one sign-in method. A cookie sign-in yields the browser window
-    /// only where a backend can draw one, and always the manual paste beside it.
+    /// The buttons that start one sign-in method. A cookie sign-in opens the provider's own
+    /// sign-in page in a browser window; the manual paste is offered only where no window can
+    /// be drawn, since it is then the one way in.
     fn method_buttons(
         &self,
         slug: &'static str,
@@ -534,7 +531,7 @@ impl LoginView {
                     .into_any_element(),
             );
         }
-        if manual {
+        if manual && !web_sign_in {
             buttons.push(
                 Button::new(SharedString::from(format!("sign-in-{slug}-cookies-manual")))
                     .label(t!("login-connect-cookies"))
@@ -780,13 +777,6 @@ fn offered_methods(options: Vec<SignIn>) -> Vec<SignIn> {
         .collect();
     methods.sort_by_key(|method| matches!(method, SignIn::Anonymous));
     methods
-}
-
-/// How many buttons one sign-in method draws: the method itself, and the manual paste beside
-/// a cookie one. A provider that draws exactly one never opens the choice dialog.
-fn method_count(method: &SignIn, web_sign_in: bool) -> usize {
-    let manual = matches!(method, SignIn::Secret);
-    usize::from(!manual || web_sign_in) + usize::from(manual)
 }
 
 /// The word on a provider's row that has no account: one that offers guest mode says so too, so

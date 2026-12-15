@@ -24,11 +24,18 @@ const SEARCH: Duration = Duration::from_secs(12);
 const CLOSE: Duration = Duration::from_secs(6);
 
 /// Une session YouTube Music pour chercher et lire : celle du compte si elle est gardée, sinon
-/// une session sans compte, qui suffit aux titres publics.
+/// une session sans compte, qui suffit aux titres publics. Spotify n'a donc jamais besoin d'un
+/// compte YouTube Music. Un compte gardé qui ne se rouvre pas, même après un second essai,
+/// n'est jamais remplacé par la session sans compte, qui effacerait ses cookies.
 pub(crate) async fn youtube_session(provider: Arc<dyn MusicProvider>) -> Result<ProviderSession> {
     if provider.stored() {
-        if let Ok(Some(session)) = provider.restore().await {
-            return Ok(session);
+        for _ in 0..2 {
+            if let Ok(Some(session)) = provider.restore().await {
+                return Ok(session);
+            }
+        }
+        if !provider.stored_guest() {
+            anyhow::bail!("the stored youtube music account cannot be restored");
         }
     }
     let (_input, source) = mpsc::unbounded_channel();
