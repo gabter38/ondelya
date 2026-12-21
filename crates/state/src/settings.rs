@@ -486,6 +486,8 @@ struct Values {
     /// Set once Plex has been added to a list saved before it existed, so a user who turns it
     /// off afterwards is not given it back.
     plex_lyrics_offered: bool,
+    /// Kugou and NetEase used to start switched off; older settings get them once.
+    fallback_lyrics_offered: bool,
     lyrics_providers: Vec<String>,
     /// Every known lyrics source, the preferred one first. Lyrics of the same kind from two
     /// sources go to the one listed higher.
@@ -845,9 +847,9 @@ impl Default for Values {
             jellyfin_lyrics_offered: false,
             lyrics_enabled: true,
             plex_lyrics_offered: false,
+            fallback_lyrics_offered: false,
             lyrics_provider_priority: lyrics_priority(&[]),
-            // Kugou and NetEase, the last two, start switched off.
-            lyrics_providers: LYRICS_SOURCES[..9]
+            lyrics_providers: LYRICS_SOURCES
                 .iter()
                 .map(|name| name.to_string())
                 .collect(),
@@ -1151,6 +1153,7 @@ impl AppSettings {
                     subsonic_lyrics_offered: true,
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
+                    fallback_lyrics_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, Some(bytes), None)
@@ -1166,6 +1169,7 @@ impl AppSettings {
                     subsonic_lyrics_offered: true,
                     jellyfin_lyrics_offered: true,
                     plex_lyrics_offered: true,
+                    fallback_lyrics_offered: true,
                     ..Values::default()
                 };
                 (values.settled(), writable, None, None)
@@ -3233,6 +3237,14 @@ fn offer_new_lyrics(mut values: Values) -> Values {
     for (offered, name) in sources {
         if !*offered {
             *offered = true;
+            if !values.lyrics_providers.iter().any(|held| held == name) {
+                values.lyrics_providers.push(name.to_owned());
+            }
+        }
+    }
+    if !values.fallback_lyrics_offered {
+        values.fallback_lyrics_offered = true;
+        for name in ["Kugou", "NetEase"] {
             if !values.lyrics_providers.iter().any(|held| held == name) {
                 values.lyrics_providers.push(name.to_owned());
             }

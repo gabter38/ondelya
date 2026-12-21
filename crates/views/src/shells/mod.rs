@@ -1,3 +1,4 @@
+mod clip;
 pub(crate) mod fullscreen;
 pub(crate) mod workspace;
 

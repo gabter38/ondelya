@@ -8,7 +8,8 @@ use std::rc::{Rc, Weak};
 
 use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_2,
+    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW, CreateCoreWebView2EnvironmentWithOptions,
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
     ICoreWebView2Controller, ICoreWebView2Environment10,
 };
 use webview2_com::{
@@ -22,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
     GetSystemMetrics, IsWindow, MINMAXINFO, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
     ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    MoveWindow, SW_HIDE, WS_CHILD, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
 
@@ -192,6 +193,104 @@ impl Drop for Window {
     }
 }
 
+/// The made-up host the clip page is served from. YouTube refuses to play in a page that has no
+/// web address of its own.
+const CLIP_HOST: &str = "clip.ondelya.local";
+const CLIP_ORIGIN: &str = "https://clip.ondelya.local/";
+/// YouTube's own embedded player, filling the view.
+const CLIP_PAGE: &str = r#"<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
+<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+<script>document.querySelector('iframe').src='https://www.youtube.com/embed/'+encodeURIComponent(location.hash.slice(1))+'?autoplay=1&rel=0&playsinline=1'</script>
+"#;
+
+/// Writes the clip page beside the browser state and lets the view load it from [`CLIP_HOST`].
+fn serve_clip_page(view: &ICoreWebView2) -> Result<()> {
+    let folder = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("ondelya")
+        .join("clip");
+    std::fs::create_dir_all(&folder)
+        .with_context(|| format!("cannot create {}", folder.display()))?;
+    std::fs::write(folder.join("index.html"), CLIP_PAGE).context("cannot write the clip page")?;
+    let view = view
+        .cast::<ICoreWebView2_3>()
+        .context("the installed WebView2 runtime cannot serve a folder")?;
+    let host = wide(CLIP_HOST);
+    let folder = wide(&folder.to_string_lossy());
+    unsafe {
+        view.SetVirtualHostNameToFolderMapping(
+            PCWSTR(host.as_ptr()),
+            PCWSTR(folder.as_ptr()),
+            COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
+        )
+    }
+    .context("cannot serve the clip page")
+}
+
+/// A video drawn inside another window's client area.
+pub struct Inset {
+    hwnd: HWND,
+    browser: Rc<RefCell<Option<Browser>>>,
+}
+
+impl Inset {
+    /// Opens the player for a YouTube video id as a hidden child of `parent`. Must run on the
+    /// main thread.
+    pub fn open(parent: isize, video: &str) -> Result<Self> {
+        let parent = HWND(parent as *mut core::ffi::c_void);
+        let instance = unsafe { GetModuleHandleW(None) }.context("cannot find the app module")?;
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(window_proc),
+            hInstance: HINSTANCE(instance.0),
+            lpszClassName: w!("OndelyaClipView"),
+            ..Default::default()
+        };
+        unsafe { RegisterClassW(&class) };
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("OndelyaClipView"),
+                w!(""),
+                WS_CHILD | WS_CLIPSIBLINGS,
+                0,
+                0,
+                1,
+                1,
+                Some(parent),
+                None,
+                Some(HINSTANCE(instance.0)),
+                None,
+            )
+        }
+        .context("cannot create the clip view")?;
+        let browser = Rc::new(RefCell::new(None));
+        let url = format!("{CLIP_ORIGIN}index.html#{video}");
+        if let Err(error) = begin_environment(hwnd, &url, None, Rc::downgrade(&browser)) {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(error);
+        }
+        Ok(Self { hwnd, browser })
+    }
+
+    /// Moves the view, in physical pixels of the parent's client area, and shows or hides it.
+    pub fn place(&self, x: i32, y: i32, width: i32, height: i32, visible: bool) {
+        let _ = unsafe { MoveWindow(self.hwnd, x, y, width, height, true) };
+        let _ = unsafe { ShowWindow(self.hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
+    }
+}
+
+impl Drop for Inset {
+    fn drop(&mut self) {
+        if let Some(browser) = self.browser.borrow_mut().take() {
+            let _ = unsafe { browser.controller.Close() };
+        }
+        if unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
+            let _ = unsafe { DestroyWindow(self.hwnd) };
+        }
+    }
+}
+
 /// Starts WebView2 without pumping a nested message loop inside GPUI's click handler.
 fn begin_environment(
     hwnd: HWND,
@@ -311,6 +410,9 @@ fn finish_controller(
 
     if let Some(script) = script {
         inject(&view, script)?;
+    }
+    if url.starts_with(CLIP_ORIGIN) {
+        serve_clip_page(&view)?;
     }
     resize(controller.clone(), hwnd);
     unsafe { controller.SetIsVisible(true) }.context("cannot show the sign-in webview")?;

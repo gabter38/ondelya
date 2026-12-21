@@ -38,6 +38,7 @@ use crate::shared::volume::{
 };
 use crate::shared::{self, ambient};
 use crate::shells::Shell;
+use crate::shells::clip::{self, Clip};
 use ui::{VeilEdge, VeilRamp, veil};
 
 /// How many body text heights across the face of whoever queued the playing song stands.
@@ -119,6 +120,7 @@ const SPRING_REST: f32 = 0.001;
 const SPRING_STALL: Duration = Duration::from_millis(64);
 
 pub struct FullscreenView {
+    pub(super) clip: Clip,
     playback: Entity<Playback>,
     cover: Entity<Cover>,
     settings: Entity<AppSettings>,
@@ -303,6 +305,7 @@ impl FullscreenView {
             root_bounds: Rc::new(Cell::new(Bounds::default())),
             cover_zoom: Rc::default(),
             on_show: false,
+            clip: Clip::default(),
             root_origin: Rc::default(),
             panel_bounds: Rc::new(Cell::new(Bounds::default())),
             leaving: None,
@@ -339,7 +342,10 @@ impl FullscreenView {
                 self.last_pos = None;
                 self.stir(cx);
             }
-            false => self.rest = None,
+            false => {
+                self.rest = None;
+                self.clip.close(&self.playback, true, cx);
+            }
         }
         cx.notify();
     }
@@ -1603,6 +1609,10 @@ impl Render for FullscreenView {
         let narrow = !room.fits(Room::Wide);
         let split = !narrow && self.panel.is_some();
         self.watch(window, cx);
+        let covered = self.context_menu.is_some() || self.switch.is_some();
+        let cover_at = self.cover_bounds.get();
+        self.clip
+            .sync(&self.playback, cover_at, covered, window, cx);
         // The zone along the bottom is gone from `Room::Wide` up and never says the pointer left.
         if !narrow {
             self.over_dock = false;
@@ -1942,6 +1952,9 @@ impl Render for FullscreenView {
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
                         .when(!split, |this| entering(this, switching))
+                        .when(clip::SUPPORTED && !narrow, |this| {
+                            this.child(clip::tabs(&self.clip, &self.playback, cx))
+                        })
                         .child(self.artwork(side, raster_side, cover_scale, narrow, cx))
                         // The title and artist travel with the cover when a panel
                         // comes or goes. Below `Room::Wide` the bar along the bottom carries

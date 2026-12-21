@@ -110,3 +110,6 @@ player-mix-seconds =
         [one] Mixage sur { $count } seconde
        *[other] Mixage sur { $count } secondes
     }
+player-tab-song = Titre
+player-tab-clip = Clip
+player-clip-missing = Pas de clip pour ce titre

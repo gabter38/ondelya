@@ -31,6 +31,21 @@ use macos as platform;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
+#[cfg(target_os = "windows")]
+pub use windows::Inset;
+
+/// Only Windows can draw a video inside another window.
+#[cfg(not(target_os = "windows"))]
+pub struct Inset;
+
+#[cfg(not(target_os = "windows"))]
+impl Inset {
+    pub fn open(_parent: isize, _video: &str) -> Result<Self> {
+        anyhow::bail!("this platform cannot show a clip")
+    }
+
+    pub fn place(&self, _x: i32, _y: i32, _width: i32, _height: i32, _visible: bool) {}
+}
 
 #[cfg(target_os = "linux")]
 mod linux;

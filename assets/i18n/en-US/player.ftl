@@ -110,3 +110,6 @@ player-mix-seconds =
         [one] Mix over { $count } second
        *[other] Mix over { $count } seconds
     }
+player-tab-song = Song
+player-tab-clip = Video
+player-clip-missing = No music video for this song

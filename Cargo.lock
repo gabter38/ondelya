@@ -9019,12 +9019,14 @@ dependencies = [
  "lyrics",
  "music",
  "open",
+ "raw-window-handle",
  "router",
  "scrobble",
  "soloist",
  "state",
  "ui",
  "unicode-bidi",
+ "webview",
 ]
 
 [[package]]
