@@ -1,4 +1,9 @@
-//! The "Titre / Clip" tabs of the fullscreen player and the video they put over the cover.
+//! The "Titre / Clip" tabs of the fullscreen player and the music video they put over the cover.
+//!
+//! The video has no controls of its own: it follows the player of the app, which plays it, pauses
+//! it, seeks it and sets its volume. The song goes on silently beside it.
+
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{App, Bounds, Context, Entity, Pixels, Task, Window, div, px};
@@ -10,25 +15,31 @@ use ui::{ActiveTheme as _, Motion, Motioned as _};
 use super::fullscreen::FullscreenView;
 
 const TAB: f32 = 96.;
+/// How long the cover takes to become the video, and back.
+const FLIGHT: Duration = Duration::from_millis(340);
+/// Music videos are mastered louder than the songs the app plays after its own levelling: this
+/// brings the video down to about the same loudness.
+const TRIM: f32 = 0.55;
 
 /// Whether this build can draw a video inside the window.
 pub(super) const SUPPORTED: bool = cfg!(target_os = "windows");
 
 #[derive(Default)]
 pub(super) struct Clip {
-    on: bool,
-    /// The song the clip belongs to. Another one playing closes the clip.
-    track: Option<String>,
-    video: Option<webview::Inset>,
-    /// The video found and not yet on screen.
-    id: Option<String>,
-    missing: bool,
+    /// The song a search was made for, or is being made for.
+    looked: Option<String>,
     finding: Option<Task<()>>,
-    /// Whether the song was playing and should resume when the clip closes.
-    resume: bool,
-    /// Set once the pause has taken effect, so that playing again afterwards means the user
-    /// asked for the song back.
-    paused: bool,
+    /// The official video of that song. Without one, the tabs are not offered at all.
+    found: Option<String>,
+    /// Whether the video tab is the chosen one.
+    on: bool,
+    video: Option<webview::Inset>,
+    /// When the cover started to become the video, or the video the cover.
+    flight: Option<(Instant, bool)>,
+    /// What the video was last told: playing, and its volume in percent.
+    told: Option<(bool, i32)>,
+    /// The seeks the video has followed.
+    seeks: u64,
 }
 
 impl Clip {
@@ -36,114 +47,194 @@ impl Clip {
         self.on
     }
 
-    /// Drops the video and, when `resume` asks for it, carries on with the song.
-    pub(super) fn close(&mut self, playback: &Entity<Playback>, resume: bool, cx: &mut App) {
+    /// Whether the video tab is worth offering for the song that is shown.
+    pub(super) fn offered(&self) -> bool {
+        self.found.is_some() || self.on
+    }
+
+    /// How much of the cover shows, 1 on the title tab and 0 once the video has replaced it.
+    pub(super) fn cover_opacity(&self) -> f32 {
+        1. - self.progress()
+    }
+
+    /// How far the cover has become the video, from 0 to 1.
+    fn progress(&self) -> f32 {
+        let Some((since, opening)) = self.flight else {
+            return if self.on { 1. } else { 0. };
+        };
+        let t = (since.elapsed().as_secs_f32() / FLIGHT.as_secs_f32()).min(1.);
+        let eased = 1. - (1. - t).powi(3);
+        if opening { eased } else { 1. - eased }
+    }
+
+    /// Goes back to the song at once, with no flight, and gives it its sound back.
+    pub(super) fn close(&mut self, playback: &Entity<Playback>, cx: &mut App) {
+        let was_on = self.on || self.video.is_some();
+        self.on = false;
+        self.flight = None;
+        self.told = None;
+        self.video = None;
+        if was_on {
+            playback.update(cx, |playback, _| playback.set_clip_silence(false));
+        }
+    }
+
+    pub(super) fn open(&mut self, playback: &Entity<Playback>, cx: &mut App) {
+        if self.on || self.found.is_none() {
+            return;
+        }
+        self.on = true;
+        self.told = None;
+        self.seeks = playback.read(cx).seeks();
+        self.flight = Some((Instant::now(), true));
+        playback.update(cx, |playback, _| playback.set_clip_silence(true));
+    }
+
+    /// The video tab is left: the video flies back to the cover, then goes.
+    pub(super) fn leave(&mut self, playback: &Entity<Playback>, cx: &mut App) {
         if !self.on {
             return;
         }
-        let was_playing = std::mem::take(self).resume;
-        if resume && was_playing {
-            playback.update(cx, |playback, cx| playback.resume(cx));
-        }
+        self.on = false;
+        self.flight = Some((Instant::now(), false));
+        playback.update(cx, |playback, _| playback.set_clip_silence(false));
     }
 
-    pub(super) fn open(&mut self, playback: &Entity<Playback>, cx: &mut Context<FullscreenView>) {
-        if self.on {
-            return;
-        }
-        let Some(track) = playback.read(cx).shown_track(cx) else {
-            return;
-        };
-        let playing = matches!(playback.read(cx).state(), PlaybackState::Playing);
-        self.on = true;
-        self.track = track.id.clone();
-        self.resume = playing;
-        self.paused = false;
-        if playing {
-            playback.update(cx, |playback, cx| playback.pause(cx));
-        }
-        let search = Io::global(cx).spawn(state::clip::find(track.name, track.artists));
-        let playback = playback.clone();
-        self.finding = Some(cx.spawn(async move |this, cx| {
-            let found = search.await;
-            this.update(cx, |this, cx| {
-                match found {
-                    Ok(Ok(Some(id))) => this.clip.found(Some(id)),
-                    Ok(Ok(None)) => this.clip.found(None),
-                    Ok(Err(error)) => {
-                        log::warn!("clip: {error:#}");
-                        this.clip.close(&playback, true, cx);
-                    }
-                    Err(error) => {
-                        log::warn!("clip: the search stopped: {error}");
-                        this.clip.close(&playback, true, cx);
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-    }
-
-    /// Remembers the answer of the search. The window of the video is made on the next render.
-    fn found(&mut self, id: Option<String>) {
-        self.finding = None;
-        self.missing = id.is_none();
-        self.id = id;
-    }
-
-    /// Keeps the video over the cover, and closes it once it no longer fits what is playing.
+    /// Looks for the official video of the song that is shown, and keeps the video over the cover.
     pub(super) fn sync(
         &mut self,
         playback: &Entity<Playback>,
         cover: Bounds<Pixels>,
         hidden: bool,
-        window: &Window,
-        cx: &mut App,
+        window: &mut Window,
+        cx: &mut Context<FullscreenView>,
     ) {
-        if !self.on {
+        if !SUPPORTED {
             return;
         }
-        let (track, playing) = {
-            let playback = playback.read(cx);
-            (
-                playback.shown_track(cx).and_then(|track| track.id),
-                matches!(playback.state(), PlaybackState::Playing),
-            )
-        };
-        self.paused |= !playing;
-        if track != self.track {
-            return self.close(playback, false, cx);
+        let track = playback.read(cx).shown_track(cx);
+        let key = track.as_ref().map(|track| {
+            track
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("{}|{}", track.name, track.artists))
+        });
+        if key != self.looked {
+            self.close(playback, cx);
+            self.looked = key;
+            self.found = None;
+            self.finding = None;
+            if let Some(track) = track.as_ref()
+                && !track.id.as_deref().is_some_and(music::is_local_id)
+            {
+                self.look_for(track.name.clone(), track.artists.clone(), cx);
+            }
+            return;
         }
-        if playing && self.paused {
-            return self.close(playback, false, cx);
-        }
+
         if self.video.is_none()
-            && let Some(id) = self.id.take()
+            && (self.on || self.flight.is_some())
+            && let Some(id) = self.found.clone()
         {
             match parent(window).map(|parent| webview::Inset::open(parent, &id)) {
                 Some(Ok(video)) => self.video = Some(video),
-                Some(Err(error)) => log::warn!("clip: {error:#}"),
+                Some(Err(error)) => {
+                    log::warn!("clip: {error:#}");
+                    self.found = None;
+                    self.close(playback, cx);
+                }
                 None => log::warn!("clip: the window has no handle"),
             }
         }
-        if let Some(video) = &self.video {
-            let scale = window.scale_factor();
-            let width = cover.size.width.as_f32() * scale;
-            let height = width * 9. / 16.;
-            let top = cover.origin.y.as_f32() * scale + (cover.size.height.as_f32() * scale - height) / 2.;
-            video.place(
-                (cover.origin.x.as_f32() * scale) as i32,
-                top as i32,
-                width as i32,
-                height as i32,
-                !hidden,
-            );
+        let Some(video) = &self.video else {
+            return;
+        };
+        if video.failed() {
+            log::warn!("clip: the video cannot be played in the page");
+            self.found = None;
+            return self.close(playback, cx);
+        }
+
+        let progress = self.progress();
+        if self
+            .flight
+            .is_some_and(|(since, _)| since.elapsed() >= FLIGHT)
+        {
+            let opening = self.on;
+            self.flight = None;
+            if !opening {
+                return self.close(playback, cx);
+            }
+        }
+        if self.flight.is_some() || !video.ready() {
+            window.request_animation_frame();
+        }
+
+        // The square cover turns into a 16:9 frame of the same width, with the same corners.
+        let scale = window.scale_factor();
+        let width = cover.size.width.as_f32() * scale;
+        let side = cover.size.height.as_f32() * scale;
+        let height = side + (width * 9. / 16. - side) * progress;
+        let top = cover.origin.y.as_f32() * scale + (side - height) / 2.;
+        let radius = cx.theme().radius.as_f32() * 2. * scale;
+        video.place(
+            (cover.origin.x.as_f32() * scale) as i32,
+            top as i32,
+            width as i32,
+            height as i32,
+            radius as i32,
+            !hidden,
+        );
+
+        if !video.ready() || !self.on {
+            return;
+        }
+        let (playing, level, seeks, fraction) = {
+            let playback = playback.read(cx);
+            let fraction = playback
+                .shown_track(cx)
+                .map(|track| track.duration)
+                .filter(|total| !total.is_zero())
+                .map(|total| playback.live_position().as_secs_f32() / total.as_secs_f32());
+            (
+                matches!(
+                    playback.state(),
+                    PlaybackState::Playing | PlaybackState::Loading
+                ),
+                playback.volume_gain() * TRIM,
+                playback.seeks(),
+                fraction,
+            )
+        };
+        let percent = (level.clamp(0., 1.) * 100.).round() as i32;
+        let first = self.told.is_none();
+        let seek = (first || seeks != self.seeks).then_some(fraction).flatten();
+        if self.told != Some((playing, percent)) || seek.is_some() {
+            video.drive(playing, percent as f32 / 100., seek);
+            self.told = Some((playing, percent));
+            self.seeks = seeks;
         }
     }
 
-    pub(super) fn missing(&self) -> bool {
-        self.missing
+    fn look_for(&mut self, title: String, artists: String, cx: &mut Context<FullscreenView>) {
+        let search = Io::global(cx).spawn(state::clip::find(title, artists));
+        let wanted = self.looked.clone();
+        self.finding = Some(cx.spawn(async move |this, cx| {
+            let found = search.await;
+            this.update(cx, |this, cx| {
+                if this.clip.looked != wanted {
+                    return;
+                }
+                this.clip.finding = None;
+                match found {
+                    Ok(Ok(found)) => this.clip.found = found,
+                    Ok(Err(error)) => log::warn!("clip: {error:#}"),
+                    Err(error) => log::warn!("clip: the search stopped: {error}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 }
 
@@ -186,33 +277,30 @@ pub(super) fn tabs(
             let at = if on { t } else { 1. - t };
             this.left(px(4. + TAB * at))
         });
-    let pair = div()
-        .relative()
+    div()
         .flex()
+        .flex_none()
+        .relative()
         .p(px(4.))
+        .mb_3()
         .rounded_full()
         .border_1()
         .border_color(theme.foreground.opacity(0.14))
         .child(pill)
-        .child(tab("clip-song", t!("player-tab-song"), !on).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.clip.close(&song, true, cx);
-                cx.notify();
-            },
-        )))
-        .child(tab("clip-video", t!("player-tab-clip"), on).on_click(cx.listener(
-            move |this, _, _, cx| {
-                this.clip.open(&video, cx);
-                cx.notify();
-            },
-        )));
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1()
-        .child(pair)
-        .when(clip.missing(), |this| {
-            this.child(div().opacity(0.6).child(t!("player-clip-missing")))
-        })
+        .child(
+            tab("clip-song", t!("player-tab-song"), !on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.clip.leave(&song, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            tab("clip-video", t!("player-tab-clip"), on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.clip.open(&video, cx);
+                    cx.notify();
+                },
+            )),
+        )
 }

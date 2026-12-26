@@ -9,23 +9,26 @@ use std::rc::{Rc, Weak};
 use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW, CreateCoreWebView2EnvironmentWithOptions,
-    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3,
-    ICoreWebView2Controller, ICoreWebView2Environment10,
+    ICoreWebView2, ICoreWebView2_2, ICoreWebView2_3, ICoreWebView2Controller,
+    ICoreWebView2Environment10,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoTaskMemPWSTR,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
+    GetCookiesCompletedHandler, WebMessageReceivedEventHandler,
 };
 use windows::Win32::Foundation::{E_POINTER, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
-    GetSystemMetrics, IsWindow, MINMAXINFO, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
-    ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE, WNDCLASSW,
-    MoveWindow, SW_HIDE, WS_CHILD, WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW,
+    AdjustWindowRectEx, BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow,
+    GetClientRect, GetParent, GetSystemMetrics, IsWindow, MINMAXINFO, MoveWindow, RegisterClassW,
+    SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE,
+    WM_GETMINMAXINFO, WM_NCDESTROY, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS,
+    WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{GUID, Interface as _, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, GUID, Interface as _, PCWSTR, PWSTR, w};
 
 use crate::native::{Fetch, HEIGHT, MIN_HEIGHT, MIN_WIDTH, Reading, WIDTH};
 use crate::{Cookie, Target};
@@ -197,11 +200,41 @@ impl Drop for Window {
 /// web address of its own.
 const CLIP_HOST: &str = "clip.ondelya.local";
 const CLIP_ORIGIN: &str = "https://clip.ondelya.local/";
-/// YouTube's own embedded player, filling the view.
+/// The clip page: YouTube's player with none of its own controls, and nothing to click on. The
+/// song's player drives it through `sync`; the page only tells the app that it is ready, that
+/// the video cannot be played, and offers a full screen button.
 const CLIP_PAGE: &str = r#"<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
-<iframe allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
-<script>document.querySelector('iframe').src='https://www.youtube.com/embed/'+encodeURIComponent(location.hash.slice(1))+'?autoplay=1&rel=0&playsinline=1'</script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;user-select:none}
+#box{position:absolute;inset:0;overflow:hidden}
+#box iframe,#p{position:absolute;left:0;top:0;width:100%;height:100%;border:0;pointer-events:none;transform:scale(1.14)}
+#fs{position:absolute;right:12px;bottom:12px;width:38px;height:38px;border:0;border-radius:10px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer;opacity:0;transition:opacity .2s;display:grid;place-items:center}
+body:hover #fs{opacity:1}
+#fs:hover{background:rgba(0,0,0,.8)}
+svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+</style>
+<div id="box"><div id="p"></div></div>
+<button id="fs" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
+<script>
+const post=m=>{try{chrome.webview.postMessage(m)}catch(e){}};
+let pl=null,ready=false,want={play:false,vol:50,seek:null};
+function apply(){
+  if(!ready)return;
+  pl.setVolume(want.vol);
+  if(want.seek!==null){const d=pl.getDuration();if(d>0){pl.seekTo(want.seek*d,true);want.seek=null}}
+  want.play?pl.playVideo():pl.pauseVideo();
+}
+window.sync=(play,vol,seek)=>{want.play=play;want.vol=vol;if(seek>=0)want.seek=seek;apply()};
+function onYouTubeIframeAPIReady(){
+  pl=new YT.Player('p',{videoId:decodeURIComponent(location.hash.slice(1)),
+    playerVars:{controls:0,disablekb:1,fs:0,rel:0,modestbranding:1,playsinline:1,iv_load_policy:3,autoplay:0,cc_load_policy:0},
+    events:{onReady:()=>{ready=true;post('ready');apply()},
+            onStateChange:e=>{if(e.data===1&&want.seek!==null)apply();if(!want.play&&e.data===1)pl.pauseVideo()},
+            onError:()=>post('error')}});
+}
+const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>post('error');document.head.appendChild(s);
+document.getElementById('fs').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()};
+</script>
 "#;
 
 /// Writes the clip page beside the browser state and lets the view load it from [`CLIP_HOST`].
@@ -226,6 +259,96 @@ fn serve_clip_page(view: &ICoreWebView2) -> Result<()> {
         )
     }
     .context("cannot serve the clip page")
+}
+
+/// What the clip view remembers, keyed by its window: where it sits, and what its page said.
+#[derive(Clone, Copy, Default)]
+struct ClipView {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    radius: i32,
+    visible: bool,
+    /// The page has the whole window while one of its elements is full screen.
+    full: bool,
+    ready: bool,
+    failed: bool,
+}
+
+thread_local! {
+    static CLIPS: RefCell<HashMap<isize, ClipView>> = RefCell::new(HashMap::new());
+}
+
+fn clip_view(hwnd: HWND) -> ClipView {
+    CLIPS.with(|clips| clips.borrow().get(&key(hwnd)).copied().unwrap_or_default())
+}
+
+fn change_clip(hwnd: HWND, change: impl FnOnce(&mut ClipView)) {
+    CLIPS.with(|clips| change(clips.borrow_mut().entry(key(hwnd)).or_default()));
+}
+
+/// Puts the clip view where it belongs: rounded in its place, or over the whole window.
+fn fit_clip(hwnd: HWND) {
+    let view = clip_view(hwnd);
+    if view.full {
+        let mut bounds = RECT::default();
+        if let Ok(parent) = unsafe { GetParent(hwnd) }
+            && unsafe { GetClientRect(parent, &mut bounds) }.is_ok()
+        {
+            let _ = unsafe { SetWindowRgn(hwnd, None, true) };
+            let _ = unsafe { MoveWindow(hwnd, 0, 0, bounds.right, bounds.bottom, true) };
+            let _ = unsafe { BringWindowToTop(hwnd) };
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+        }
+        return;
+    }
+    let _ = unsafe { MoveWindow(hwnd, view.x, view.y, view.width, view.height, true) };
+    let round = unsafe {
+        CreateRoundRectRgn(
+            0,
+            0,
+            view.width + 1,
+            view.height + 1,
+            view.radius * 2,
+            view.radius * 2,
+        )
+    };
+    // The window owns the region once it is set.
+    let _ = unsafe { SetWindowRgn(hwnd, Some(round), true) };
+    let _ = unsafe { ShowWindow(hwnd, if view.visible { SW_SHOW } else { SW_HIDE }) };
+}
+
+/// Follows the page: its messages, and its full screen requests.
+fn watch_clip(view: &ICoreWebView2, hwnd: HWND) -> Result<()> {
+    let mut token = 0_i64;
+    let messages = WebMessageReceivedEventHandler::create(Box::new(move |_sender, args| {
+        let mut text = PWSTR::null();
+        if let Some(args) = args
+            && unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok()
+        {
+            match CoTaskMemPWSTR::from(text).to_string().as_str() {
+                "ready" => change_clip(hwnd, |view| view.ready = true),
+                _ => change_clip(hwnd, |view| view.failed = true),
+            }
+        }
+        Ok(())
+    }));
+    unsafe { view.add_WebMessageReceived(&messages, &mut token) }
+        .context("cannot listen to the clip page")?;
+    let screen =
+        ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            if let Some(sender) = sender {
+                let mut full = BOOL(0);
+                if unsafe { sender.ContainsFullScreenElement(&mut full) }.is_ok() {
+                    change_clip(hwnd, |view| view.full = full.as_bool());
+                    fit_clip(hwnd);
+                }
+            }
+            Ok(())
+        }));
+    unsafe { view.add_ContainsFullScreenElementChanged(&screen, &mut token) }
+        .context("cannot follow the full screen button")
 }
 
 /// A video drawn inside another window's client area.
@@ -270,18 +393,58 @@ impl Inset {
             let _ = unsafe { DestroyWindow(hwnd) };
             return Err(error);
         }
+        CLIPS.with(|clips| clips.borrow_mut().insert(key(hwnd), ClipView::default()));
         Ok(Self { hwnd, browser })
     }
 
-    /// Moves the view, in physical pixels of the parent's client area, and shows or hides it.
-    pub fn place(&self, x: i32, y: i32, width: i32, height: i32, visible: bool) {
-        let _ = unsafe { MoveWindow(self.hwnd, x, y, width, height, true) };
-        let _ = unsafe { ShowWindow(self.hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
+    /// Moves the view, in physical pixels of the parent's client area, rounds its corners by
+    /// `radius`, and shows or hides it.
+    pub fn place(&self, x: i32, y: i32, width: i32, height: i32, radius: i32, visible: bool) {
+        change_clip(self.hwnd, |view| {
+            (view.x, view.y, view.width, view.height) = (x, y, width, height);
+            view.radius = radius;
+            view.visible = visible;
+        });
+        fit_clip(self.hwnd);
+    }
+
+    /// Whether the page has loaded the video and listens to `drive`.
+    pub fn ready(&self) -> bool {
+        clip_view(self.hwnd).ready
+    }
+
+    /// Whether the video cannot be played in the page.
+    pub fn failed(&self) -> bool {
+        clip_view(self.hwnd).failed
+    }
+
+    /// Plays or pauses the video, sets its volume (0 to 1), and moves it to `seek`, a fraction of
+    /// its length, when one is given.
+    pub fn drive(&self, playing: bool, volume: f32, seek: Option<f32>) {
+        let Some(view) = self
+            .browser
+            .borrow()
+            .as_ref()
+            .map(|browser| browser.view.clone())
+        else {
+            return;
+        };
+        let script = format!(
+            "window.sync&&window.sync({playing},{},{})",
+            (volume.clamp(0., 1.) * 100.).round(),
+            seek.map_or(-1., |fraction| fraction.clamp(0., 1.)),
+        );
+        let script = wide(&script);
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        if let Err(error) = unsafe { view.ExecuteScript(PCWSTR(script.as_ptr()), &handler) } {
+            log::warn!("clip: cannot drive the video: {error}");
+        }
     }
 }
 
 impl Drop for Inset {
     fn drop(&mut self) {
+        CLIPS.with(|clips| clips.borrow_mut().remove(&key(self.hwnd)));
         if let Some(browser) = self.browser.borrow_mut().take() {
             let _ = unsafe { browser.controller.Close() };
         }
@@ -413,6 +576,7 @@ fn finish_controller(
     }
     if url.starts_with(CLIP_ORIGIN) {
         serve_clip_page(&view)?;
+        watch_clip(&view, hwnd)?;
     }
     resize(controller.clone(), hwnd);
     unsafe { controller.SetIsVisible(true) }.context("cannot show the sign-in webview")?;

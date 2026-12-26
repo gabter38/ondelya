@@ -616,6 +616,8 @@ pub struct Playback {
     mute: MuteMemory,
     /// The level the volume slider is being dragged to, heard and shown but not yet saved.
     sliding: Option<Slide>,
+    /// Whether the music video plays the sound: the song goes on, but is not heard.
+    clip_silence: bool,
     normalisation: bool,
     gapless: bool,
     transcode: Transcode,
@@ -834,6 +836,7 @@ impl Playback {
             level,
             mute: MuteMemory::default(),
             sliding: None,
+            clip_silence: false,
             normalisation,
             gapless,
             transcode,
@@ -3157,6 +3160,23 @@ impl Playback {
         self.mute.reported_volume(device, level);
     }
 
+    /// What the engines are told: the volume's gain, or silence while the music video has the sound.
+    fn output_gain(&self) -> f32 {
+        match self.clip_silence {
+            true => 0.,
+            false => gain(self.level),
+        }
+    }
+
+    /// Silences the song while the music video plays the sound. The volume the user chose is
+    /// kept, and comes back as the video closes.
+    pub fn set_clip_silence(&mut self, silent: bool) {
+        if self.clip_silence != silent {
+            self.clip_silence = silent;
+            self.apply_gain();
+        }
+    }
+
     /// The gain the volume applies, 1 at full volume.
     pub fn volume_gain(&self) -> f32 {
         gain(self.level)
@@ -3260,7 +3280,7 @@ impl Playback {
 
     /// Sends the gain for the current level to both engines.
     fn apply_gain(&self) {
-        let level = gain(self.level);
+        let level = self.output_gain();
         if let Some(engine) = self.engine.as_ref() {
             engine.set_gain(level);
         }
@@ -3621,7 +3641,7 @@ impl Playback {
             normalisation: self.normalisation,
             gapless: self.gapless,
             position_interval: POSITION_INTERVAL,
-            gain: gain(self.level),
+            gain: self.output_gain(),
             transcode: self.transcode,
             quality: self.quality,
             equalizer: self.equalizer.clone(),
@@ -3648,7 +3668,7 @@ impl Playback {
             normalisation: self.normalisation,
             gapless: self.gapless,
             position_interval: POSITION_INTERVAL,
-            gain: gain(self.level),
+            gain: self.output_gain(),
             transcode: self.transcode,
             quality: self.quality,
             equalizer: self.equalizer.clone(),

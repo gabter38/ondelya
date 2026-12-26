@@ -44,7 +44,18 @@ impl Inset {
         anyhow::bail!("this platform cannot show a clip")
     }
 
-    pub fn place(&self, _x: i32, _y: i32, _width: i32, _height: i32, _visible: bool) {}
+    pub fn place(&self, _x: i32, _y: i32, _width: i32, _height: i32, _radius: i32, _visible: bool) {
+    }
+
+    pub fn drive(&self, _playing: bool, _volume: f32, _seek: Option<f32>) {}
+
+    pub fn ready(&self) -> bool {
+        false
+    }
+
+    pub fn failed(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -344,7 +344,7 @@ impl FullscreenView {
             }
             false => {
                 self.rest = None;
-                self.clip.close(&self.playback, true, cx);
+                self.clip.close(&self.playback, cx);
             }
         }
         cx.notify();
@@ -669,13 +669,16 @@ impl FullscreenView {
         // As the player opens, its cover comes into view with the rest of it while it flies. Below
         // `Room::Wide` it is the bar's own cover rising whole out of the bar beside controls that
         // stay put.
+        let clip_fade = self.clip.cover_opacity();
         let fade = match narrow {
             true => 1.,
             false => cx.try_global::<CoverFade>().map_or(1., |fade| fade.0),
         };
         let cover = div()
             .id("fullscreen-artwork")
-            .when(fade < 1., |this| this.opacity(fade))
+            .when(fade < 1. || clip_fade < 1., |this| {
+                this.opacity(fade * clip_fade)
+            })
             .relative()
             .size(layout_side)
             .flex_none()
@@ -1952,7 +1955,7 @@ impl Render for FullscreenView {
                         // A split column carries the pill in its dock, and its cover
                         // holds still while the panel beside it enters.
                         .when(!split, |this| entering(this, switching))
-                        .when(clip::SUPPORTED && !narrow, |this| {
+                        .when(clip::SUPPORTED && !narrow && self.clip.offered(), |this| {
                             this.child(clip::tabs(&self.clip, &self.playback, cx))
                         })
                         .child(self.artwork(side, raster_side, cover_scale, narrow, cx))
