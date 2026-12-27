@@ -40,6 +40,10 @@ pub(super) struct Clip {
     told: Option<(bool, i32)>,
     /// The seeks the video has followed.
     seeks: u64,
+    /// Whether the video was last seen full screen, and whether the window went full screen
+    /// with it, so that it is the window that goes back.
+    fs_seen: bool,
+    os: bool,
 }
 
 impl Clip {
@@ -74,6 +78,8 @@ impl Clip {
         self.flight = None;
         self.told = None;
         self.video = None;
+        self.fs_seen = false;
+        self.os = false;
         if was_on {
             playback.update(cx, |playback, _| playback.set_clip_silence(false));
         }
@@ -132,8 +138,9 @@ impl Clip {
             return;
         }
 
+        // The video is loaded as soon as the song has one, hidden and paused, so that the tab
+        // shows it at once instead of after the page has started up.
         if self.video.is_none()
-            && (self.on || self.flight.is_some())
             && let Some(id) = self.found.clone()
         {
             match parent(window).map(|parent| webview::Inset::open(parent, &id)) {
@@ -155,16 +162,41 @@ impl Clip {
             return self.close(playback, cx);
         }
 
+        // The window goes full screen with the video, and back with it, unless it already was.
+        let full = video.fullscreen();
+        if full != self.fs_seen {
+            self.fs_seen = full;
+            match (full, window.is_fullscreen()) {
+                (true, false) => {
+                    window.toggle_fullscreen();
+                    self.os = true;
+                }
+                (false, true) if self.os => {
+                    window.toggle_fullscreen();
+                    self.os = false;
+                }
+                _ => self.os = false,
+            }
+        }
+        if full || video.moving() {
+            window.request_animation_frame();
+        }
+
         let progress = self.progress();
         if self
             .flight
             .is_some_and(|(since, _)| since.elapsed() >= FLIGHT)
         {
-            let opening = self.on;
             self.flight = None;
-            if !opening {
-                return self.close(playback, cx);
+            if !self.on {
+                // Back on the cover: the video waits, paused and hidden, for the next visit.
+                self.told = None;
+                video.drive(false, 0., None);
             }
+        }
+        if !self.on && self.flight.is_none() {
+            video.place(0, 0, 1, 1, 0, false);
+            return;
         }
         if self.flight.is_some() || !video.ready() {
             window.request_animation_frame();
@@ -245,10 +277,12 @@ fn parent(window: &Window) -> Option<isize> {
     }
 }
 
-/// The two tabs above the cover, with a pill that slides to the chosen one.
+/// The two tabs above the cover, with a pill that slides to the chosen one. They fade out as the
+/// controls go to rest, since the cover then grows over the place they stand in.
 pub(super) fn tabs(
     clip: &Clip,
     playback: &Entity<Playback>,
+    hide: f32,
     cx: &mut Context<FullscreenView>,
 ) -> impl IntoElement {
     let theme = *cx.theme();
@@ -282,6 +316,7 @@ pub(super) fn tabs(
         .flex_none()
         .relative()
         .p(px(4.))
+        .opacity((1. - hide * 2.).max(0.))
         .mb_3()
         .rounded_full()
         .border_1()

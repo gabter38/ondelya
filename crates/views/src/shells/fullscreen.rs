@@ -1956,7 +1956,7 @@ impl Render for FullscreenView {
                         // holds still while the panel beside it enters.
                         .when(!split, |this| entering(this, switching))
                         .when(clip::SUPPORTED && !narrow && self.clip.offered(), |this| {
-                            this.child(clip::tabs(&self.clip, &self.playback, cx))
+                            this.child(clip::tabs(&self.clip, &self.playback, hide, cx))
                         })
                         .child(self.artwork(side, raster_side, cover_scale, narrow, cx))
                         // The title and artist travel with the cover when a panel

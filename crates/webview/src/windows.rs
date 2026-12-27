@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -202,22 +203,34 @@ const CLIP_HOST: &str = "clip.ondelya.local";
 const CLIP_ORIGIN: &str = "https://clip.ondelya.local/";
 /// The clip page: YouTube's player with none of its own controls, and nothing to click on. The
 /// song's player drives it through `sync`; the page only tells the app that it is ready, that
-/// the video cannot be played, and offers a full screen button.
+/// the video cannot be played, and offers a full screen button. A picture of the video covers
+/// the player whenever it is not playing, so that nothing of YouTube's own interface, which
+/// shows up on every pause, start and seek, is ever seen.
 const CLIP_PAGE: &str = r#"<!doctype html><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;user-select:none}
+body:not(.awake){cursor:none}
 #box{position:absolute;inset:0;overflow:hidden}
-#box iframe,#p{position:absolute;left:0;top:0;width:100%;height:100%;border:0;pointer-events:none;transform:scale(1.14)}
-#fs{position:absolute;right:12px;bottom:12px;width:38px;height:38px;border:0;border-radius:10px;background:rgba(0,0,0,.55);color:#fff;cursor:pointer;opacity:0;transition:opacity .2s;display:grid;place-items:center}
-body:hover #fs{opacity:1}
-#fs:hover{background:rgba(0,0,0,.8)}
+#box iframe,#p{position:absolute;left:0;top:0;width:100%;height:100%;border:0;pointer-events:none;transform:scale(1.16)}
+#cv{position:absolute;inset:0;background:#000 center/cover no-repeat;opacity:1;transition:opacity .3s ease;pointer-events:none}
+#cv.off{opacity:0}
+#fs{position:absolute;right:14px;bottom:14px;width:44px;height:44px;padding:0;border:1px solid rgba(255,255,255,.22);border-radius:50%;background:rgba(18,18,18,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:#fff;cursor:pointer;opacity:0;transform:scale(.88);transition:opacity .22s,transform .22s,background .15s;display:grid;place-items:center;outline:0}
+body.awake #fs{opacity:1;transform:none}
+#fs:hover{background:rgba(40,40,40,.8)}
+#fs:active{transform:scale(.94)}
 svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#fs .co,#fs.in .ex{display:none}
+#fs.in .co{display:block}
 </style>
-<div id="box"><div id="p"></div></div>
-<button id="fs" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></button>
+<div id="box"><div id="p"></div><div id="cv"></div></div>
+<button id="fs"><svg class="ex" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><svg class="co" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg></button>
 <script>
 const post=m=>{try{chrome.webview.postMessage(m)}catch(e){}};
+const id=decodeURIComponent(location.hash.slice(1));
+const cv=document.getElementById('cv'),fs=document.getElementById('fs');
 let pl=null,ready=false,want={play:false,vol:50,seek:null};
+function still(name,next){const a=new Image();a.onload=()=>{if(a.naturalWidth>200)cv.style.backgroundImage='url('+a.src+')';else if(next)next()};a.onerror=()=>{if(next)next()};a.src='https://i.ytimg.com/vi/'+id+'/'+name+'.jpg'}
+still('maxresdefault',()=>still('mqdefault'));
 function apply(){
   if(!ready)return;
   pl.setVolume(want.vol);
@@ -226,14 +239,23 @@ function apply(){
 }
 window.sync=(play,vol,seek)=>{want.play=play;want.vol=vol;if(seek>=0)want.seek=seek;apply()};
 function onYouTubeIframeAPIReady(){
-  pl=new YT.Player('p',{videoId:decodeURIComponent(location.hash.slice(1)),
+  pl=new YT.Player('p',{videoId:id,
     playerVars:{controls:0,disablekb:1,fs:0,rel:0,modestbranding:1,playsinline:1,iv_load_policy:3,autoplay:0,cc_load_policy:0},
     events:{onReady:()=>{ready=true;post('ready');apply()},
-            onStateChange:e=>{if(e.data===1&&want.seek!==null)apply();if(!want.play&&e.data===1)pl.pauseVideo()},
+            onStateChange:e=>{
+              if(e.data===1){
+                if(want.seek!==null)apply();
+                if(!want.play){pl.pauseVideo();return}
+                setTimeout(()=>{if(pl.getPlayerState()===1&&want.play)cv.classList.add('off')},220);
+              }else cv.classList.remove('off');
+            },
             onError:()=>post('error')}});
 }
 const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>post('error');document.head.appendChild(s);
-document.getElementById('fs').onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()};
+fs.onclick=()=>{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()};
+document.addEventListener('fullscreenchange',()=>fs.classList.toggle('in',!!document.fullscreenElement));
+let calm=0;const wake=()=>{document.body.classList.add('awake');clearTimeout(calm);calm=setTimeout(()=>document.body.classList.remove('awake'),2500)};
+document.addEventListener('mousemove',wake);wake();
 </script>
 "#;
 
@@ -270,10 +292,32 @@ struct ClipView {
     height: i32,
     radius: i32,
     visible: bool,
-    /// The page has the whole window while one of its elements is full screen.
+    /// One of the page's elements is full screen: the view grows to the whole window.
     full: bool,
+    /// When `full` last changed, for the view to grow or shrink over [`FULL_FLIGHT`].
+    full_at: Option<Instant>,
     ready: bool,
     failed: bool,
+}
+
+/// How long the view takes to grow to the window, and back.
+const FULL_FLIGHT: Duration = Duration::from_millis(320);
+
+impl ClipView {
+    /// How far the view has grown to the whole window, from 0 to 1.
+    fn grown(&self) -> f32 {
+        let Some(since) = self.full_at else {
+            return if self.full { 1. } else { 0. };
+        };
+        let t = (since.elapsed().as_secs_f32() / FULL_FLIGHT.as_secs_f32()).min(1.);
+        let eased = 1. - (1. - t).powi(3);
+        if self.full { eased } else { 1. - eased }
+    }
+
+    fn moving(&self) -> bool {
+        self.full_at
+            .is_some_and(|since| since.elapsed() < FULL_FLIGHT)
+    }
 }
 
 thread_local! {
@@ -288,35 +332,45 @@ fn change_clip(hwnd: HWND, change: impl FnOnce(&mut ClipView)) {
     CLIPS.with(|clips| change(clips.borrow_mut().entry(key(hwnd)).or_default()));
 }
 
-/// Puts the clip view where it belongs: rounded in its place, or over the whole window.
+/// Puts the clip view where it belongs: rounded in its place, over the whole window, or on the
+/// way between the two.
 fn fit_clip(hwnd: HWND) {
     let view = clip_view(hwnd);
-    if view.full {
-        let mut bounds = RECT::default();
-        if let Ok(parent) = unsafe { GetParent(hwnd) }
-            && unsafe { GetClientRect(parent, &mut bounds) }.is_ok()
-        {
-            let _ = unsafe { SetWindowRgn(hwnd, None, true) };
-            let _ = unsafe { MoveWindow(hwnd, 0, 0, bounds.right, bounds.bottom, true) };
-            let _ = unsafe { BringWindowToTop(hwnd) };
-            let _ = unsafe { ShowWindow(hwnd, SW_SHOW) };
+    let grown = view.grown();
+    let mut window = RECT::default();
+    let has_window = grown > 0.
+        && unsafe { GetParent(hwnd) }
+            .is_ok_and(|parent| unsafe { GetClientRect(parent, &mut window) }.is_ok());
+    let (x, y, width, height, radius) = match has_window {
+        true => {
+            let towards = |from: i32, to: i32| from + ((to - from) as f32 * grown).round() as i32;
+            (
+                towards(view.x, 0),
+                towards(view.y, 0),
+                towards(view.width, window.right),
+                towards(view.height, window.bottom),
+                (view.radius as f32 * (1. - grown)).round() as i32,
+            )
         }
-        return;
-    }
-    let _ = unsafe { MoveWindow(hwnd, view.x, view.y, view.width, view.height, true) };
-    let round = unsafe {
-        CreateRoundRectRgn(
-            0,
-            0,
-            view.width + 1,
-            view.height + 1,
-            view.radius * 2,
-            view.radius * 2,
-        )
+        false => (view.x, view.y, view.width, view.height, view.radius),
     };
-    // The window owns the region once it is set.
-    let _ = unsafe { SetWindowRgn(hwnd, Some(round), true) };
-    let _ = unsafe { ShowWindow(hwnd, if view.visible { SW_SHOW } else { SW_HIDE }) };
+    let _ = unsafe { MoveWindow(hwnd, x, y, width, height, true) };
+    match radius > 0 {
+        true => {
+            let round =
+                unsafe { CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2) };
+            // The window owns the region once it is set.
+            let _ = unsafe { SetWindowRgn(hwnd, Some(round), true) };
+        }
+        false => {
+            let _ = unsafe { SetWindowRgn(hwnd, None, true) };
+        }
+    }
+    if has_window {
+        let _ = unsafe { BringWindowToTop(hwnd) };
+    }
+    let shown = view.visible || has_window;
+    let _ = unsafe { ShowWindow(hwnd, if shown { SW_SHOW } else { SW_HIDE }) };
 }
 
 /// Follows the page: its messages, and its full screen requests.
@@ -341,7 +395,10 @@ fn watch_clip(view: &ICoreWebView2, hwnd: HWND) -> Result<()> {
             if let Some(sender) = sender {
                 let mut full = BOOL(0);
                 if unsafe { sender.ContainsFullScreenElement(&mut full) }.is_ok() {
-                    change_clip(hwnd, |view| view.full = full.as_bool());
+                    change_clip(hwnd, |view| {
+                        view.full = full.as_bool();
+                        view.full_at = Some(Instant::now());
+                    });
                     fit_clip(hwnd);
                 }
             }
@@ -411,6 +468,16 @@ impl Inset {
     /// Whether the page has loaded the video and listens to `drive`.
     pub fn ready(&self) -> bool {
         clip_view(self.hwnd).ready
+    }
+
+    /// Whether the page is full screen, which the window should follow.
+    pub fn fullscreen(&self) -> bool {
+        clip_view(self.hwnd).full
+    }
+
+    /// Whether the view is still growing or shrinking, and needs another frame.
+    pub fn moving(&self) -> bool {
+        clip_view(self.hwnd).moving()
     }
 
     /// Whether the video cannot be played in the page.

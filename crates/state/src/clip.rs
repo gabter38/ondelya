@@ -10,17 +10,36 @@ const VIDEOS: &str = "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D";
 /// The video id of the official music video for a song, or none when there is no official one.
 /// Fan uploads and remixes are left out: they are rarely the song that was asked for.
 pub async fn find(title: String, artists: String) -> Result<Option<String>> {
-    let artist = artists.split(',').next().unwrap_or_default().trim().to_owned();
+    let artist = artists
+        .split([',', '&'])
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     let body = json!({
         "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20260101.01.00"}},
         "query": format!("{artist} {title}"),
         "params": VIDEOS,
-    });
+    })
+    .to_string();
+    // A search that fails once often answers the second time, and a missed clip is not retried.
+    let mut last = None;
+    for _ in 0..2 {
+        match ask(&body).await {
+            Ok(answer) => return Ok(pick(&answer, &title, &artists)),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("the clip search did not run")))
+}
+
+async fn ask(body: &str) -> Result<Value> {
     let text = reqwest::Client::new()
         .post(SEARCH)
         .header("Content-Type", "application/json")
         .header("Origin", "https://music.youtube.com")
-        .body(body.to_string())
+        .timeout(std::time::Duration::from_secs(8))
+        .body(body.to_owned())
         .send()
         .await
         .context("cannot search for the clip")?
@@ -29,13 +48,23 @@ pub async fn find(title: String, artists: String) -> Result<Option<String>> {
         .text()
         .await
         .context("cannot read the clip search")?;
-    let answer: Value = serde_json::from_str(&text).context("cannot decode the clip search")?;
-    Ok(pick(&answer, &title, &artist))
+    serde_json::from_str(&text).context("cannot decode the clip search")
 }
 
-fn pick(answer: &Value, title: &str, artist: &str) -> Option<String> {
-    let wanted = plain(title.split(['(', '[']).next().unwrap_or(title).split(" - ").next()?);
-    let artist = plain(artist);
+fn pick(answer: &Value, title: &str, artists: &str) -> Option<String> {
+    let wanted = plain(
+        title
+            .split(['(', '['])
+            .next()
+            .unwrap_or(title)
+            .split(" - ")
+            .next()?,
+    );
+    let artists: Vec<String> = artists
+        .split([',', '&'])
+        .map(plain)
+        .filter(|artist| !artist.is_empty())
+        .collect();
     let mut rows = Vec::new();
     collect(answer, &mut rows);
     rows.into_iter().find_map(|row| {
@@ -45,8 +74,12 @@ fn pick(answer: &Value, title: &str, artist: &str) -> Option<String> {
         }
         let name = plain(&column(row, 0));
         let by = plain(&column(row, 1));
-        (name.contains(&wanted) && (by.contains(&artist) || name.contains(&artist)))
-            .then(|| id.to_owned())
+        let title_fits = !wanted.is_empty()
+            && (name.contains(&wanted) || (!name.is_empty() && wanted.contains(&name)));
+        let artist_fits = artists
+            .iter()
+            .any(|artist| by.contains(artist) || name.contains(artist));
+        (title_fits && artist_fits).then(|| id.to_owned())
     })
 }
 
@@ -84,9 +117,7 @@ mod tests {
     use super::*;
 
     fn row(id: &str, name: &str, by: &str, kind: &str) -> Value {
-        let text = |value: &str| {
-            json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": value}]}}})
-        };
+        let text = |value: &str| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": value}]}}});
         json!({"musicResponsiveListItemRenderer": {
             "playlistItemData": {"videoId": id},
             "flexColumns": [text(name), text(by)],
@@ -97,7 +128,12 @@ mod tests {
     #[test]
     fn keeps_only_the_official_video_of_the_asked_song() {
         let answer = json!([
-            row("fan", "Papaoutai (remix)", "Someone", "MUSIC_VIDEO_TYPE_UGC"),
+            row(
+                "fan",
+                "Papaoutai (remix)",
+                "Someone",
+                "MUSIC_VIDEO_TYPE_UGC"
+            ),
             row("other", "Formidable", "Stromae", "MUSIC_VIDEO_TYPE_OMV"),
             row("clip", "Papaoutai", "Stromae", "MUSIC_VIDEO_TYPE_OMV"),
         ]);

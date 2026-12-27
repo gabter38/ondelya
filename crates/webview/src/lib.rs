@@ -48,6 +48,12 @@ impl Inset {
     }
 
     pub fn drive(&self, _playing: bool, _volume: f32, _seek: Option<f32>) {}
+    pub fn fullscreen(&self) -> bool {
+        false
+    }
+    pub fn moving(&self) -> bool {
+        false
+    }
 
     pub fn ready(&self) -> bool {
         false
