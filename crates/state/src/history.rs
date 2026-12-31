@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 use gpui::{App, Context, Entity, Task};
@@ -75,23 +75,19 @@ impl Store {
                 ],
             )
             .context("cannot save listening history")?;
-        self.prune(scope)
+        Ok(())
     }
 
-    fn prune(&self, scope: &str) -> Result<()> {
+    /// Stores how long a play was heard. Nothing is ever deleted behind the listener's back, so
+    /// a year-end recap can count every play.
+    fn listened(&self, play: &Play, heard_ms: i64) -> Result<()> {
         self.open()?
             .execute(
-                "DELETE FROM plays
-                 WHERE scope = ?1
-                   AND rowid NOT IN (
-                       SELECT rowid FROM plays
-                       WHERE scope = ?1
-                       ORDER BY played_at DESC
-                       LIMIT ?2
-                   )",
-                params![scope, LOCAL_LIMIT as i64],
+                "UPDATE plays SET listened_ms = ?1
+                 WHERE scope = ?2 AND provider = ?3 AND track_id = ?4 AND played_at = ?5",
+                params![heard_ms, play.scope, play.provider, play.track_id, play.played_at],
             )
-            .context("cannot trim listening history")?;
+            .context("cannot save listened time")?;
         Ok(())
     }
 
@@ -212,6 +208,15 @@ impl Store {
     }
 }
 
+/// The key of one play in the log, to update it as it goes on being heard.
+#[derive(Clone)]
+struct Play {
+    scope: String,
+    provider: String,
+    track_id: String,
+    played_at: i64,
+}
+
 /// A write to the play log. Edits run in batches, one batch at a time and in the order they
 /// were made, so an undo never lands before the removal it reverses.
 enum Edit {
@@ -251,6 +256,12 @@ pub struct History {
     tracks: Vec<Track>,
     pending: Vec<Track>,
     active: Option<(String, String)>,
+    /// The play being heard, whose listened time is saved at every pause and at its end.
+    playing: Option<Play>,
+    /// Time heard of the current play, not counting the stretch since `since`.
+    heard: Duration,
+    /// When the current stretch of listening began, while the sound plays.
+    since: Option<Instant>,
     task: Option<Task<()>>,
     /// Edits waiting for the batch under way to finish.
     edits: Vec<Edit>,
@@ -280,9 +291,18 @@ impl History {
         })
         .detach();
         cx.subscribe(&playback, |this, _, event, cx| match event {
-            PlaybackEvent::StartedPlayback => this.record(cx),
-            PlaybackEvent::EndedPlayback => this.active = None,
-            PlaybackEvent::Paused | PlaybackEvent::Seeked => {}
+            PlaybackEvent::StartedPlayback => {
+                this.record(cx);
+                this.since.get_or_insert_with(Instant::now);
+            }
+            PlaybackEvent::EndedPlayback => {
+                this.settle();
+                this.active = None;
+                this.playing = None;
+                this.heard = Duration::ZERO;
+            }
+            PlaybackEvent::Paused => this.settle(),
+            PlaybackEvent::Seeked => {}
         })
         .detach();
 
@@ -295,6 +315,9 @@ impl History {
             tracks: Vec::new(),
             pending: Vec::new(),
             active: None,
+            playing: None,
+            heard: Duration::ZERO,
+            since: None,
             task: None,
             edits: Vec::new(),
             writing: None,
@@ -576,6 +599,15 @@ impl History {
         self.active = Some(key);
 
         let played_at = now();
+        self.settle();
+        self.heard = Duration::ZERO;
+        self.since = None;
+        self.playing = Some(Play {
+            scope: scope.clone(),
+            provider: provider.to_owned(),
+            track_id: track_id.clone(),
+            played_at,
+        });
         track.added_at = Some(played_at / 1_000);
         self.tracks.insert(0, track.clone());
         if self.task.is_some() {
@@ -598,6 +630,29 @@ impl History {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => log::warn!("history: cannot save a play: {error:#}"),
                 Err(error) => log::warn!("history: save task failed: {error}"),
+            }
+        });
+    }
+
+    /// Adds the stretch just heard to the current play and saves the total in the background.
+    fn settle(&mut self) {
+        if let Some(since) = self.since.take() {
+            self.heard += since.elapsed();
+        }
+        let Some(play) = self.playing.clone() else {
+            return;
+        };
+        if self.heard.is_zero() {
+            return;
+        }
+        let store = self.store.clone();
+        let heard_ms = self.heard.as_millis().min(i64::MAX as u128) as i64;
+        self.io.spawn(async move {
+            let saved = tokio::task::spawn_blocking(move || store.listened(&play, heard_ms)).await;
+            match saved {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => log::warn!("history: cannot save listened time: {error:#}"),
+                Err(error) => log::warn!("history: listened task failed: {error}"),
             }
         });
     }

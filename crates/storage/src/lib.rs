@@ -141,6 +141,14 @@ pub(crate) fn connect(
         connection
             .execute_batch(schema)
             .with_context(|| format!("cannot prepare {what}"))?;
+        // Older databases lack the listened time of a play. The error of a column that is
+        // already there is expected and ignored.
+        if what == "app state" {
+            let _ = connection.execute(
+                "ALTER TABLE plays ADD COLUMN listened_ms INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+        }
         *ready = true;
     }
     Ok(connection)
